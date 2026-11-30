@@ -330,12 +330,14 @@ export class AudioEngine {
     });
   }
 
-  public chime() {
-    if (!this.ac || !this.masterGain) return;
+  public chime(altered: boolean = false): boolean {
+    if (!this.ac || !this.masterGain) return false;
     const t = this.ac.currentTime;
     // MTA iconic two-tone chime
     this.tone(659, t, 0.9, 0.07);
-    this.tone(523, t + 0.45, 1.25, 0.07);
+    this.tone(altered ? 622 : 523, t + 0.45, 1.25, 0.07);
+    return this.ac.state === 'running' && !this.isMuted
+      && (this.gameVol?.gain.value ?? 0) > 0 && this.masterGain.gain.value > 0;
   }
 
   public blip() {
