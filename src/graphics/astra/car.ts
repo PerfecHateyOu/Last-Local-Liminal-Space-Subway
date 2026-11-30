@@ -102,10 +102,10 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
   }
   root.add(lampGroup);
 
-  const stickers = label('Do not lean on door', 'warning', 512, 75);
-  const fleet = label('5632', 'fleet', 280, 108);
-  const warning = label('Do not pass between cars', 'warning', 768, 92);
-  const greenBullet = label('G', 'route', 80, 80);
+  const stickers = label('Do not lean on door', '#cdc7b6', '#343831', 512, 75);
+  const fleet = label('5632', '#242924', '#e2e2d3', 280, 108);
+  const warning = label('Do not pass between cars', '#c6c2b3', '#31332d', 768, 92);
+  const greenBullet = label('G', '#63813a', '#f5f5e8', 80, 80);
   const map = routeMap();
   const ads = [0, 1, 2, 3].map((n) => adPoster(n));
   const led = ledSign('G   COURT SQ');

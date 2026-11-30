@@ -4,8 +4,7 @@
  * station tile mosaics, warning tactile strips, and anomaly variants.
  */
 import * as THREE from 'three';
-import { paintRouteStrip } from './trainSigns';
-import { AdDefinition } from '../constants';
+import { AdDefinition, STOPS } from '../constants';
 
 /**
  * Canvas pixels per drawing unit for signs, ads and maps: the screen's pixel ratio, capped at 2×,
@@ -349,28 +348,42 @@ export class TextureGenerator {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
+    // Left accent bar
     ctx.fillStyle = def.ac;
-    ctx.fillRect(0, 0, w, 10);
-    ctx.strokeStyle = def.ac;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(w - 117, 23, 90, 90);
+    ctx.fillRect(0, 0, 26, h);
+
+    // Inner subtle card border
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(32, 10, w - 44, h - 20);
+
+    // Graphic emblem based on brand
     ctx.save();
-    ctx.translate(w - 72, 68);
+    ctx.translate(w - 74, 52);
     this.drawBrandLogo(ctx, def.logoType || 'bank', def.ac, def.fg);
     ctx.restore();
 
+    // Bold, punchy headline
     ctx.fillStyle = def.fg;
     ctx.textBaseline = 'alphabetic';
-    ctx.font = '900 64px "Archivo", Arial, sans-serif';
-    ctx.fillText(headline, 28, 91, w - 165);
-    ctx.font = '600 29px "Archivo", Arial, sans-serif';
-    ctx.fillText(def.sub, 28, 132, w - 56);
+    ctx.font = '800 60px "Archivo", "Arial Narrow", Arial, sans-serif';
+    // One inner margin all round: text starts 20px inside the card border (x 32) and stops 20px
+    // inside its right edge (w - 12), or short of the logo for the headline.
+    const left = 52;
+    const right = w - 32;
+    ctx.fillText(headline, left, 88, right - left - 110);
 
-    ctx.fillStyle = '#17242c';
-    ctx.fillRect(0, h - 43, w, 43);
-    ctx.fillStyle = '#fff9e9';
-    ctx.font = '600 19px "Archivo", Arial, sans-serif';
-    ctx.fillText(def.fine, 28, h - 15, w - 56);
+    // Tagline / subhead
+    ctx.globalAlpha = 0.9;
+    ctx.font = '600 28px "Archivo", Arial, sans-serif';
+    ctx.fillText(def.sub, left, 136, right - left);
+
+    // Fine print / NYC contact info
+    ctx.globalAlpha = 0.72;
+    ctx.font = '500 20px "Archivo", Arial, sans-serif';
+    ctx.fillText(def.fine, left, 170, right - left);
+
+    ctx.globalAlpha = 1.0;
   }
 
   private drawBrandLogo(ctx: CanvasRenderingContext2D, type: string, ac: string, fg: string) {
@@ -477,7 +490,73 @@ export class TextureGenerator {
   public drawRouteMap(canvas: HTMLCanvasElement, variant: 'normal' | 'extra' | 'color' = 'normal') {
     const { ctx, w, h } = begin(canvas);
 
-    paintRouteStrip(ctx, w, h, variant);
+    // Header background
+    ctx.fillStyle = '#f6f4eb';
+    ctx.fillRect(0, 0, w, h);
+
+    // G train bullet icon
+    ctx.fillStyle = variant === 'color' ? '#e07a2e' : '#6cbe45';
+    ctx.beginPath();
+    ctx.arc(36, 36, 20, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 24px "Archivo", "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('G', 36, 37);
+
+    // Direction subtitle
+    ctx.fillStyle = '#1c1f1a';
+    ctx.textAlign = 'left';
+    ctx.font = '700 20px "Archivo", Arial, sans-serif';
+    ctx.fillText('Church Av-bound   ⟷   Court Sq-bound', 70, 36);
+
+    // Stops list
+    const names = STOPS.slice(1);
+    if (variant === 'extra') {
+      names.splice(6, 0, 'Hollow St');
+    }
+
+    const n = names.length;
+    const startX = 40;
+    const endX = w - 40;
+    const step = (endX - startX) / (n - 1);
+    const lineY = 96;
+
+    // Main route track line
+    ctx.strokeStyle = variant === 'color' ? '#e07a2e' : '#6cbe45';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(startX, lineY);
+    ctx.lineTo(endX, lineY);
+    ctx.stroke();
+
+    // Station nodes and slanted text
+    names.forEach((name, i) => {
+      const px = startX + i * step;
+
+      // Outer circle
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(px, lineY, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#1b1d18';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      // Slanted label
+      ctx.save();
+      ctx.translate(px + 4, lineY + 14);
+      ctx.rotate(0.58);
+      ctx.fillStyle = '#1b1d18';
+      ctx.font = '600 13px "Archivo", Arial, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(name, 0, 0);
+      ctx.restore();
+    });
   }
   /**
    * Subtle near-white cloth grain for passenger clothing. It multiplies the material
