@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { Parts, placeDoor, placeInMain, standard, windowGasket } from './astraGeometry';
 import { brushedMaterial, floorMaterial, glassMaterial, label, ledSign } from './astraMaterials';
-import { addR160BenchBay, createSeatMaterial } from './seatBench';
+import { addR160BenchBay, createSeatMaterial, type BenchSeat } from './seatBench';
 export interface AstraLeaf {
   g: THREE.Group;
   x0: number;
@@ -27,6 +27,7 @@ export const DOOR_SLIDE = 0.685;
 
 export interface AstraCar {
   group: THREE.Group;
+  seats: BenchSeat[];
   /** Platform-side leaves (our far wall). `x0` is the along-car rest, `side` the open direction. */
   leaves: AstraLeaf[];
   /** 18 emissive fixtures, 9 along the car by 2. MeshBasic so the light tick can set `.color`. */
@@ -53,6 +54,7 @@ export function createAstraCar(): AstraCar {
   });
   const floor = parts.face(0, -0.002, 0, 3.32, carLength, 0, floorMaterial());
   floor.rotation.x = -Math.PI / 2;
+  const seats: BenchSeat[] = [];
   const benchGeos: THREE.BufferGeometry[] = [];
   parts.box(0, 2.68, 0, 3.28, 0.15, carLength, ceiling);
   for (const s of [-1, 1]) {
@@ -87,7 +89,7 @@ export function createAstraCar(): AstraCar {
     }
   }
 
-  const stickers = label('Do not lean on door', '#cdc7b6', '#343831', 512, 75);
+  const stickers = label('Do not lean on door', 'warning', 512, 75);
   const led = ledSign('G   COURT SQ');
   const leaves: AstraLeaf[] = [];
   const addWallPane = (p: Parts, s: number, xc: number, y: number, z: number, w: number, h: number, mat: THREE.Material, target?: string) =>
@@ -134,6 +136,7 @@ export function createAstraCar(): AstraCar {
           dark,
           rubber,
           stepsPerSeat: 6,
+          seats,
         }),
       );
     }
@@ -208,5 +211,6 @@ export function createAstraCar(): AstraCar {
     return { mesh, mat, x: z };
   });
 
-  return { group: root, leaves, tubes };
+  for (const seat of seats) seat.center.applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2);
+  return { group: root, leaves, tubes, seats };
 }

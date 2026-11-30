@@ -18,7 +18,7 @@ import { BRIEFING_CONTROLS, CONTROLS, how, type InputKind } from '../ui/controls
 const titleCase = (t: string) => t.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
 /** Key names in a control description, shown as key caps ("Hold F", "Esc or P"). */
-const KEY_TOKEN = /\b(F|C|M|P|Tab|Esc|Space|WASD|1|2|3)\b/g;
+const KEY_TOKEN = /\b(F|C|M|P|Tab|Esc|Space|WASD|E|1|2|3)\b/g;
 const Keys: React.FC<{ text: string }> = ({ text }) => (
   <>
     {text.split(KEY_TOKEN).map((part, i) =>
@@ -39,6 +39,7 @@ const SECONDARY =
 
 interface StartScreenProps {
   onStart: (nightmare: boolean, startChapter: number) => void;
+  onFreePlay: () => void;
   onOpenSettings: () => void;
   /** Replay the practice stretch (it runs by itself before the first ride). */
   onPractice?: () => void;
@@ -46,7 +47,7 @@ interface StartScreenProps {
   engine?: GameEngine;
 }
 
-export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onOpenSettings, onPractice, isTouch, engine }) => {
+export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onFreePlay, onOpenSettings, onPractice, isTouch, engine }) => {
   const input: InputKind = isTouch ? 'touch' : 'keyboard';
   const [nightmare, setNightmare] = React.useState(false);
   // Chapter II and III are practice runs (nothing is saved); kept from the last ride's choice.
@@ -128,6 +129,9 @@ export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onOpenSetting
           </button>
 
           <div className="grid grid-cols-2 min-[420px]:flex min-[420px]:flex-wrap gap-2">
+            <button onClick={onFreePlay} className={SECONDARY}>
+              Free Play
+            </button>
             <button onClick={() => setShowLog(true)} className={SECONDARY}>
               <BookOpen className="w-4 h-4 text-g-line" />
               Case Files ({documentedCount}/13)
@@ -137,7 +141,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onOpenSetting
               Settings
             </button>
             {onPractice && (
-              <button onClick={() => onPractice()} className={`${SECONDARY} col-span-2 min-[420px]:col-span-1`}>
+              <button onClick={() => onPractice()} className={SECONDARY}>
                 <GraduationCap className="w-4 h-4 text-warn" />
                 Practice stretch
               </button>

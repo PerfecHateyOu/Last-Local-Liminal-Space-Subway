@@ -266,39 +266,41 @@ export const PaBoard: React.FC<PaBoardProps> = ({ engine, open, unread, toastUp,
         </div>
 
         {/* Suspicion meter: G.sus, clamped 0–100 by addSus. Stage names are display only. */}
-        <div>
-          <div className="flex flex-wrap items-baseline justify-between mb-1 gap-x-2 gap-y-0.5">
-            <h2 className="font-mono text-3xs font-bold tracking-[0.2em] uppercase text-cream/60 [overflow-wrap:anywhere]">Suspicion</h2>
-            <span className="ml-auto font-mono text-xs tabular-nums text-right">
-              <b className={G.sus >= SUS.intervene ? 'text-bad-pale' : 'text-cream'}>{Math.round(G.sus)}</b>
-              <span className="text-cream/50"> / 100 · peak {Math.round(G.peak)}</span>
-              <span className="ml-2 font-bold tracking-widest text-warn">{susStage(G.sus)}</span>
-            </span>
-          </div>
-          <div
-            className="h-2 rounded-full bg-white/15 overflow-hidden"
-            role="meter"
-            aria-label={`Suspicion ${Math.round(G.sus)} out of 100, ${susStage(G.sus)}`}
-            aria-valuenow={Math.round(G.sus)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
+        {!G.freePlay && (
+          <div>
+            <div className="flex flex-wrap items-baseline justify-between mb-1 gap-x-2 gap-y-0.5">
+              <h2 className="font-mono text-3xs font-bold tracking-[0.2em] uppercase text-cream/60 [overflow-wrap:anywhere]">Suspicion</h2>
+              <span className="ml-auto font-mono text-xs tabular-nums text-right">
+                <b className={G.sus >= SUS.intervene ? 'text-bad-pale' : 'text-cream'}>{Math.round(G.sus)}</b>
+                <span className="text-cream/50"> / 100 · peak {Math.round(G.peak)}</span>
+                <span className="ml-2 font-bold tracking-widest text-warn">{susStage(G.sus)}</span>
+              </span>
+            </div>
             <div
-              className={`h-full transition-all duration-300 ${G.sus >= SUS.intervene ? 'bg-bad' : G.sus >= 40 ? 'bg-warn' : 'bg-g-line'}`}
-              style={{ width: `${Math.max(0, Math.min(100, G.sus))}%` }}
-            />
+              className="h-2 rounded-full bg-white/15 overflow-hidden"
+              role="meter"
+              aria-label={`Suspicion ${Math.round(G.sus)} out of 100, ${susStage(G.sus)}`}
+              aria-valuenow={Math.round(G.sus)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className={`h-full transition-all duration-300 ${G.sus >= SUS.intervene ? 'bg-bad' : G.sus >= 40 ? 'bg-warn' : 'bg-g-line'}`}
+                style={{ width: `${Math.max(0, Math.min(100, G.sus))}%` }}
+              />
+            </div>
+            <p className="mt-1 text-3xs text-cream/60 leading-snug" data-testid="pa-board-last-noticed">
+              Sanity {Math.round(G.san)} · {TIER_NAMES[G.tier]}
+              {lastSus ? (
+                <>
+                  {' · '}Last noticed: {lastSus.reason} (Stop {lastSus.stop})
+                </>
+              ) : (
+                <> · Nothing noticed yet</>
+              )}
+            </p>
           </div>
-          <p className="mt-1 text-3xs text-cream/60 leading-snug" data-testid="pa-board-last-noticed">
-            Sanity {Math.round(G.san)} · {TIER_NAMES[G.tier]}
-            {lastSus ? (
-              <>
-                {' · '}Last noticed: {lastSus.reason} (Stop {lastSus.stop})
-              </>
-            ) : (
-              <> · Nothing noticed yet</>
-            )}
-          </p>
-        </div>
+        )}
 
         {/* PA feed: every announcement this run, latest first, verbatim. */}
         <div>
@@ -321,53 +323,57 @@ export const PaBoard: React.FC<PaBoardProps> = ({ engine, open, unread, toastUp,
 
         {/* Same words as before. They scroll with the feed so a short phone can reach the
             end of the sentence; the pinned footer is only the flag control. */}
-        <p className="text-3xs text-cream/60 leading-snug" data-testid="pa-board-flags-note">
-          Flags placed this stretch: {G.segFlags.length} · A flag never says whether you were right — catches
-          and misses are scored when the train arrives.
-        </p>
+        {!G.freePlay && (
+          <p className="text-3xs text-cream/60 leading-snug" data-testid="pa-board-flags-note">
+            Flags placed this stretch: {G.segFlags.length} · A flag never says whether you were right — catches
+            and misses are scored when the train arrives.
+          </p>
+        )}
       </div>
 
       {/* Flag stays put under the scroll, so a phone can still hold it. Same hold as the HUD. */}
-      <div data-testid="pa-board-footer" className="shrink-0 px-3 pt-2 pb-3 max-[400px]:pt-1.5 max-[400px]:pb-2 border-t border-white/10">
-        <button
-          type="button"
-          data-testid="pa-board-flag"
-          onPointerDown={(e) => {
-            if (handsBusy) return;
-            e.preventDefault();
-            e.stopPropagation();
-            holdingRef.current = true;
-            holdingIdRef.current = e.pointerId;
-            try {
-              e.currentTarget.setPointerCapture(e.pointerId);
-            } catch {
-              /* synthetic or already-ended pointer: the window pointerup still releases */
-            }
-            onFlagDown();
-          }}
-          onPointerUp={endHold}
-          onPointerCancel={endHold}
-          onLostPointerCapture={endHold}
-          onContextMenu={(e) => e.preventDefault()}
-          aria-label="Flag: hold to catch"
-          aria-disabled={handsBusy || undefined}
-          className={`touch-none w-full flex items-center justify-center gap-2 min-h-11 px-3 py-2 rounded-lg border font-extrabold tracking-wider text-sm max-[400px]:text-xs max-[400px]:tracking-normal max-[400px]:gap-1.5 max-[400px]:px-2 transition-colors active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cream ${
-            handsBusy
-              ? 'bg-black/60 border-white/10 text-cream/40 cursor-not-allowed'
-              : G.flagHeld
-              ? 'bg-g-line/30 border-g-line text-cream'
-              : 'bg-black/65 border-white/30 text-cream hover:bg-black/80'
-          }`}
-        >
-          <Flag className="w-4 h-4 shrink-0" />
-          {handsBusy ? 'FLAG — HANDS BUSY' : G.flagHeld ? 'FLAGGING…' : 'HOLD TO FLAG'}
-          <kbd className="text-3xs opacity-70 bg-white/10 px-1 py-0.5 rounded font-mono max-[400px]:hidden">F</kbd>
-        </button>
-        <div className="mt-1.5 h-1 rounded-full bg-white/15 overflow-hidden" aria-hidden="true">
-          <div className="h-full bg-g-line transition-all duration-100" style={{ width: `${flagRatio * 100}%` }} />
+      {!G.freePlay && (
+        <div data-testid="pa-board-footer" className="shrink-0 px-3 pt-2 pb-3 max-[400px]:pt-1.5 max-[400px]:pb-2 border-t border-white/10">
+          <button
+            type="button"
+            data-testid="pa-board-flag"
+            onPointerDown={(e) => {
+              if (handsBusy) return;
+              e.preventDefault();
+              e.stopPropagation();
+              holdingRef.current = true;
+              holdingIdRef.current = e.pointerId;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                /* synthetic or already-ended pointer: the window pointerup still releases */
+              }
+              onFlagDown();
+            }}
+            onPointerUp={endHold}
+            onPointerCancel={endHold}
+            onLostPointerCapture={endHold}
+            onContextMenu={(e) => e.preventDefault()}
+            aria-label="Flag: hold to catch"
+            aria-disabled={handsBusy || undefined}
+            className={`touch-none w-full flex items-center justify-center gap-2 min-h-11 px-3 py-2 rounded-lg border font-extrabold tracking-wider text-sm max-[400px]:text-xs max-[400px]:tracking-normal max-[400px]:gap-1.5 max-[400px]:px-2 transition-colors active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cream ${
+              handsBusy
+                ? 'bg-black/60 border-white/10 text-cream/40 cursor-not-allowed'
+                : G.flagHeld
+                ? 'bg-g-line/30 border-g-line text-cream'
+                : 'bg-black/65 border-white/30 text-cream hover:bg-black/80'
+            }`}
+          >
+            <Flag className="w-4 h-4 shrink-0" />
+            {handsBusy ? 'FLAG — HANDS BUSY' : G.flagHeld ? 'FLAGGING…' : 'HOLD TO FLAG'}
+            <kbd className="text-3xs opacity-70 bg-white/10 px-1 py-0.5 rounded font-mono max-[400px]:hidden">F</kbd>
+          </button>
+          <div className="mt-1.5 h-1 rounded-full bg-white/15 overflow-hidden" aria-hidden="true">
+            <div className="h-full bg-g-line transition-all duration-100" style={{ width: `${flagRatio * 100}%` }} />
+          </div>
+          <p className="mt-1.5 text-3xs text-cream/40 font-mono">[B] PA board · [F] hold to flag</p>
         </div>
-        <p className="mt-1.5 text-3xs text-cream/40 font-mono">[B] PA board · [F] hold to flag</p>
-      </div>
+      )}
     </section>
   );
 };

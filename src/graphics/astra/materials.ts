@@ -1,8 +1,7 @@
+import { paintCarLabel, paintLedSign, paintRouteStrip } from '../trainSigns';
 import * as T from 'three'
-import { STOPS } from '../../constants'
 
 /** The 13 G stops, in ride order. Index 0 of STOPS is a blank. */
-const ROUTE = STOPS.slice(1)
 
 function canvas(width: number, height: number, paint: (c: CanvasRenderingContext2D) => void) {
   const surface = document.createElement('canvas')
@@ -123,36 +122,8 @@ function dot(c:CanvasRenderingContext2D,x:number,y:number,r:number,col:string) {
   c.fill()
 }
 
-export function routeMap(changed=false) {
-  return signTexture(1536,200,c=>{
-    c.fillStyle='#e5e3d5'
-    c.fillRect(0,0,1536,200)
-    c.fillStyle='#343c36'
-    c.fillRect(0,0,1536,7)
-    dot(c,58,67,38,'#568635')
-    ink(c,'G',31,89,57,'#ffffff',800)
-    ink(c,'Brooklyn–Queens Crosstown',117,48,30,'#232925',700)
-    ink(c,'Court Sq–bound',117,78,20,'#4e5049',500)
-    c.fillStyle='#679537'
-    c.fillRect(70,123,1388,9)
-    const positions=ROUTE.map((_,i)=>70+i*115.5)
-    if(changed) [positions[7],positions[8]]=[positions[8],positions[7]]
-    ROUTE.forEach((name,i)=>{
-      const x=positions[i]
-      if(i===12){
-        c.shadowColor='#d6ff82'
-        c.shadowBlur=12
-      }
-      dot(c,x,127,8,'#3c5630')
-      dot(c,x,127,4,i===12?'#f1ffd2':'#d5d8c6')
-      c.shadowBlur=0
-      c.save()
-      c.translate(x-2,152)
-      for (const [j,part] of name.replaceAll('–','-').replaceAll('-','- ').split(/ (?=[A-Z])/).entries()) ink(c,part,0,j*19,16,'#282d28',600)
-      c.restore()
-    })
-    ink(c,'New York City Subway',1261,45,22,'#31392f',600)
-  })
+export function routeMap() {
+  return signTexture(1536, 200, (ctx) => paintRouteStrip(ctx, 1536, 200));
 }
 
 export function adPoster(index:number, altered=false) {
@@ -228,8 +199,11 @@ export function adPoster(index:number, altered=false) {
       ink(c,'Music Series',181,176,48,'#2f3942',700)
       ink(c,'THURSDAY EVENINGS   /   8 PM',184,214,15,'#57534b')
     }
-    c.strokeStyle='rgba(255,255,255,.3)'
-    c.strokeRect(2,2,636,236)
+    c.strokeStyle = '#f4f1e6'
+    c.lineWidth = 4
+    c.strokeRect(8, 8, 624, 224)
+    c.fillStyle = '#17242c'
+    c.fillRect(0, 230, 640, 10)
   })
 }
 
@@ -240,29 +214,6 @@ interface LedSignEntry {
 }
 
 const ledRegistry: LedSignEntry[] = []
-
-export function paintLedSign(c:CanvasRenderingContext2D, text:string){
-  c.fillStyle='#14170f'
-  c.fillRect(0,0,672,74)
-  c.textBaseline='middle'
-  c.font='900 58px Arial, sans-serif'
-  c.fillStyle='#ffc060'
-  c.shadowColor='#ffab40'
-  c.shadowBlur=2
-  const msg=text.toUpperCase()
-  const w=c.measureText(msg).width
-  const scale=w>0?Math.min(1,644/w):1
-  c.save()
-  c.translate(336,38)
-  c.scale(scale,1)
-  c.textAlign='center'
-  c.fillText(msg,0,0)
-  c.restore()
-  c.shadowBlur=0
-  c.fillStyle='rgba(19,19,10,.34)'
-  for(let x=0;x<672;x+=4)c.fillRect(x,0,1,74)
-  for(let y=0;y<74;y+=4)c.fillRect(0,y,672,1)
-}
 
 export function ledSign(text:string){
   const mat=signTexture(672,74,c=>paintLedSign(c,text))
@@ -281,16 +232,8 @@ export function setLedSignText(text:string){
   }
 }
 
-export function label(text:string,bg:string,fg:string,width=512,height=96){
-  return signTexture(width,height,c=>{
-    c.fillStyle=bg
-    c.fillRect(0,0,width,height)
-    c.font='bold '+Math.floor(height*.65)+'px Arial'
-    c.textBaseline='middle'
-    c.textAlign='center'
-    c.fillStyle=fg
-    c.fillText(text,width/2,height*.52,width*.94)
-  })
+export function label(text: string, kind: 'warning' | 'fleet' | 'route', width: number, height: number) {
+  return signTexture(width, height, (ctx) => paintCarLabel(ctx, text, width, height, kind));
 }
 
 export function releaseMaterial(material:T.Material){

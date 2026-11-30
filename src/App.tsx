@@ -71,6 +71,7 @@ function hudNeedsLiveRefresh(G: GameEngine, paBoardOpen = false): boolean {
   if (G.paused || G.phase === 'menu' || G.phase === 'end') return false;
   return (
     G.cutsceneActive ||
+    !!G.seatAction ||
     G.flagHeld ||
     G.flagProg > 0 ||
     evp.raised ||
@@ -742,14 +743,14 @@ export default function App() {
         return;
       }
 
-      // Inter-Car Gangway Door [E] interaction
+      // Interact with the seat or a gangway door.
       if (e.code === 'KeyE') {
         e.preventDefault();
-        if (G.interactGangwayDoor()) {
+        if (e.repeat) return;
+        if (G.interactSeat() || G.interactGangwayDoor()) {
           triggerUpdate();
-        } else if (!e.repeat && (G.phase === 'ride' || G.phase === 'stop' || G.phase === 'intro')) {
-          // Nothing to open here: say where the doors are.
-          G.setHint('Walk to the end of the car to open a gangway door.', 2.5);
+        } else if (G.phase === 'ride' || G.phase === 'stop' || G.phase === 'intro') {
+          G.setHint('Look at an empty seat to sit, or walk to the end to open a gangway door.', 2.5);
         }
         return;
       }
@@ -795,7 +796,7 @@ export default function App() {
       }
 
       // Flagging / Restraint holding
-      if ((e.code === 'KeyF' || e.code === 'Space') && !e.repeat) {
+      if ((e.code === 'KeyF' || e.code === 'Space') && !e.repeat && !G.freePlay) {
         if (e.code === 'Space' && !G.restraint) return;
         e.preventDefault();
         G.flagHeld = true;
@@ -890,7 +891,7 @@ export default function App() {
     };
   }, [triggerUpdate, pauseGame, resumeGame, releaseHeldKeys, openRouteSelector, togglePaBoard]);
 
-  const handleStartGame = (nightmare = false, startChapter = 1) => {
+  const handleStartGame = (nightmare = false, startChapter = 1, freePlay = false) => {
     const { startMuted } = settings.get();
     // Inside the click, as browsers require: go full screen for the ride.
     if (settings.get().fullscreenOnBoard) enterFullscreen();
@@ -904,10 +905,11 @@ export default function App() {
       // backquote key) and the whole ride is a debug run. Backquote still hides/shows it on keyboards.
       G.debug = settings.get().debugOverlay;
       if (G.debug) practice.debugRun = true;
+      G.freePlay = freePlay;
       G.nightmare = nightmare; // kept for Ride Again / Restart until the next start screen
       G.startChapter = startChapter; // likewise; Chapter II and III are practice runs
       // The first ride starts with the practice stretch (skippable); after that, straight in.
-      if (!tutorialSeen() && startChapter === 1 && !nightmare) G.startTutorial();
+      if (!freePlay && !tutorialSeen() && startChapter === 1 && !nightmare) G.startTutorial();
       else G.startIntro();
       triggerUpdate();
     }
@@ -922,6 +924,7 @@ export default function App() {
     setIsMuted(startMuted);
     const G = engineRef.current;
     if (G) {
+      G.freePlay = false;
       G.nightmare = false;
       G.startTutorial();
       triggerUpdate();
@@ -930,7 +933,7 @@ export default function App() {
 
   const handleFlagDown = () => {
     const G = engineRef.current;
-    if (G && !G.paused) {
+    if (G && !G.paused && !G.freePlay) {
       G.flagHeld = true;
       triggerUpdate();
     }
@@ -1098,6 +1101,7 @@ export default function App() {
         <StartScreen
           onStart={handleStartGame}
           onPractice={handleStartTutorial}
+          onFreePlay={() => handleStartGame(false, 1, true)}
           onOpenSettings={() => setSettingsOpen(true)}
           isTouch={isTouch}
           engine={engineRef.current ?? undefined}
@@ -1135,7 +1139,23 @@ export default function App() {
       )}
 
       {/* End of Ride Psychological Travel Report */}
-      {phase === 'end' && engineRef.current && (
+      {phase === 'end' && engineRef.current?.freePlay && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
+          <section className="rounded-lg border border-white/20 bg-black p-6 text-center text-cream">
+            <h2 className="text-xl font-bold">Free Play complete</h2>
+            <p className="mt-2">You reached the last stop.</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button className="rounded bg-g-line px-4 py-2 font-bold text-g-line-ink" onClick={() => handlePlayAgain()}>
+                Ride again
+              </button>
+              <button className="rounded border border-white/30 px-4 py-2" onClick={() => window.location.reload()}>
+                Main menu
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {phase === 'end' && engineRef.current && !engineRef.current.freePlay && (
         <ReportScreen
           engine={engineRef.current}
           runs={runsHistory}

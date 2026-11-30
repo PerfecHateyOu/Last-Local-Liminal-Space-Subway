@@ -28,6 +28,7 @@ export const CONTROLS = {
   evidence: { action: 'Evidence log', short: 'Evidence', keyboard: 'Tab', key: 'TAB', touch: 'Evidence button' },
   board: { action: 'PA board', short: 'PA Board', keyboard: 'B', key: 'B', touch: 'PA Board button' },
   walk: { action: 'Walk between cars', short: 'Walk', keyboard: 'WASD', key: 'WASD', touch: 'WALK stick, bottom left' },
+  seat: { action: 'Sit or stand', keyboard: 'Look at an open seat and press E', touch: 'Look at an open seat and tap Sit down' },
   pause: { action: 'Pause', keyboard: 'Esc or P', touch: 'Pause button' },
   mute: { action: 'Mute', keyboard: 'M', touch: 'Sound button' },
 } satisfies Record<string, Binding>;
@@ -38,7 +39,7 @@ export type ControlId = keyof typeof CONTROLS;
 export const how = (id: ControlId, input: InputKind): string => CONTROLS[id][input];
 
 /** The title's Controls block, in reading order. */
-export const BRIEFING_CONTROLS: ControlId[] = ['look', 'flag', 'answer', 'steady', 'camera', 'evidence', 'board', 'walk', 'pause', 'mute'];
+export const BRIEFING_CONTROLS: ControlId[] = ['look', 'flag', 'answer', 'steady', 'camera', 'evidence', 'board', 'walk', 'seat', 'pause', 'mute'];
 
 /** The HUD's key-hint strip (keyboard only; touch has labelled buttons). The recorder joins it
  * once Dad has given it to you. */

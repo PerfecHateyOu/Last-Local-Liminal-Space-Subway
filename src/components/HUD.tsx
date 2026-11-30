@@ -229,11 +229,15 @@ export const HUD: React.FC<HUDProps> = ({
             data-testid="chapter-badge"
             className="pl-8 min-w-0 truncate font-mono text-3xs font-bold tracking-[0.14em] uppercase text-cream/75"
           >
-            CH. {['I', 'II', 'III'][G.currentChapter.index - 1]}
-            <span className="hidden xl:inline">
-              {' · '}
-              {routeManager.routeId !== 'G' && G.currentChapter.titleOffG ? G.currentChapter.titleOffG : G.currentChapter.title}
-            </span>
+            {G.freePlay ? 'Free Play' : (
+              <>
+                CH. {['I', 'II', 'III'][G.currentChapter.index - 1]}
+                <span className="hidden xl:inline">
+                  {' · '}
+                  {routeManager.routeId !== 'G' && G.currentChapter.titleOffG ? G.currentChapter.titleOffG : G.currentChapter.title}
+                </span>
+              </>
+            )}
             {' · '}
             {carName.replace(/ \(.*\)$/, '')}
           </span>
@@ -375,7 +379,7 @@ export const HUD: React.FC<HUDProps> = ({
       </div>
 
       {/* Inter-Car Gangway Door Open Prompt */}
-      {G.nearGangwayDoor && (
+      {!G.seatAction && G.nearGangwayDoor && (
         <div className="absolute left-1/2 top-56 sm:top-44 -translate-x-1/2 pointer-events-auto">
           <button
             onClick={() => G.interactGangwayDoor()}
@@ -386,6 +390,19 @@ export const HUD: React.FC<HUDProps> = ({
             <span className="text-3xs bg-g-line/30 text-g-line px-1.5 py-0.5 rounded font-mono">
               [E]
             </span>
+          </button>
+        </div>
+      )}
+
+      {G.seatAction && (
+        <div className="absolute left-1/2 top-56 sm:top-44 -translate-x-1/2 pointer-events-auto">
+          <button
+            onClick={() => G.interactSeat()}
+            aria-keyshortcuts="E"
+            className="flex min-h-11 items-center gap-2 rounded-full border border-g-line bg-black/85 px-4 py-2 text-sm font-bold text-cream shadow-xl"
+          >
+            {G.seatAction}
+            {!G.isTouch && <kbd className="rounded bg-g-line/30 px-1.5 py-0.5 font-mono">E</kbd>}
           </button>
         </div>
       )}
@@ -501,7 +518,7 @@ export const HUD: React.FC<HUDProps> = ({
             }`}
           >
             {/* The essentials. The gangway door shows its own [E] prompt when you're at one. */}
-            {hintStrip(evp.hasRecorder).map((h, i) => (
+            {hintStrip(evp.hasRecorder).filter((hint) => !G.freePlay || hint.id !== 'flag').map((h, i) => (
               <React.Fragment key={h.id}>
                 {i > 0 && <span className="text-white/30">•</span>}
                 <span>
@@ -518,7 +535,7 @@ export const HUD: React.FC<HUDProps> = ({
 
       {/* Hold / Flag Button (Bottom Right). The ring fills clockwise while held; a short pulse when
           a flag registers (every flag the same: it never says whether you were right). */}
-      {!G.cutsceneActive && !showChoices && !evp.raised && !(G.isTouch && polaroidManager.isViewfinderOpen) && (
+      {!G.freePlay && !G.cutsceneActive && !showChoices && !evp.raised && !(G.isTouch && polaroidManager.isViewfinderOpen) && (
         <div className="absolute right-4 bottom-5 pointer-events-auto">
           <button
             onPointerDown={(e) => {

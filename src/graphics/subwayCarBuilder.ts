@@ -14,7 +14,8 @@ import { createAstraCar } from './astraCar';
 import { setLedSignText as setCarBLedSignText } from './astraMaterials';
 import { createCar, type AstraCar } from './astra/car';
 import { setLedSignText as setAdjacentLedSignText } from './astra/materials';
-import { mountAstraShell } from './astra/fit';
+import type { BenchSeat } from './seatBench';
+import { LENGTH_SCALE, mountAstraShell } from './astra/fit';
 
 export interface TargetEntry {
   root: THREE.Object3D;
@@ -135,6 +136,7 @@ export class SubwayCarBuilder {
   public ledSignText: string = 'G   COURT SQ';
 
   // Characters
+  public seats: BenchSeat[][] = [[], [], []];
   public parents: PersonObject[] = [];
   public strangers: PersonObject[] = [];
   public extraPerson!: PersonObject;
@@ -306,6 +308,7 @@ export class SubwayCarBuilder {
     // Astra car: 23.8m, four door bays a side, scooped seats, 18 tube meshes. No extra point lights.
     const astra = createAstraCar();
     this.carGroup.add(astra.group);
+    this.seats[1] = astra.seats;
     this.farLeaves.push(...astra.leaves);
     const LIGHT_ON = SubwayCarBuilder.LIGHT_ON;
     astra.tubes.forEach((t, i) => {
@@ -515,6 +518,10 @@ export class SubwayCarBuilder {
       const car = createCar({ skipFar, openGangway: true });
       mountAstraShell(car.group, centerX);
       parent.add(car.group);
+      this.seats[prefix === 'a' ? 0 : 2] = car.seats.map(({ center, halfWidth }) => ({
+        center: car.group.localToWorld(center.clone()),
+        halfWidth: halfWidth * LENGTH_SCALE,
+      }));
       car.setDoors(1);
       car.lenses.forEach(({ mesh, mat }, i) => {
         const tid = `light:${prefix}${i}`;
@@ -542,7 +549,7 @@ export class SubwayCarBuilder {
     mom.i = 0;
     this.parents.push(mom);
     this.carGroup.add(mom.g);
-    this.registerTarget(mom.g, 'mom', 'Mom');
+    this.registerTarget(mom.g, 'mom', 'Mom', () => false);
 
     // Dad (sitting next to Mom)
     const dad = this.charBuilder.createPerson({
@@ -560,7 +567,7 @@ export class SubwayCarBuilder {
     dad.i = 1;
     this.parents.push(dad);
     this.carGroup.add(dad.g);
-    this.registerTarget(dad.g, 'dad', 'Dad');
+    this.registerTarget(dad.g, 'dad', 'Dad', () => false);
 
     // Strangers
     // s1: The man across the aisle
