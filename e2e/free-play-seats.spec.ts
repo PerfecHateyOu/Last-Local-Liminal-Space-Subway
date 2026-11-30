@@ -95,7 +95,7 @@ test.describe('touch seating', () => {
   });
 });
 
-test.describe('redesigned route maps', () => {
+test.describe('route maps', () => {
   test.use({ skipIntro: true });
 
   test('both maps redraw the anomaly, revert cleanly, and keep their flag targets', async ({ game }) => {

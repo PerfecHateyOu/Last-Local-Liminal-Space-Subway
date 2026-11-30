@@ -89,7 +89,7 @@ export function createAstraCar(): AstraCar {
     }
   }
 
-  const stickers = label('Do not lean on door', 'warning', 512, 75);
+  const stickers = label('Do not lean on door', '#cdc7b6', '#343831', 512, 75);
   const led = ledSign('G   COURT SQ');
   const leaves: AstraLeaf[] = [];
   const addWallPane = (p: Parts, s: number, xc: number, y: number, z: number, w: number, h: number, mat: THREE.Material, target?: string) =>

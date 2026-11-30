@@ -1,4 +1,3 @@
-import { paintCarLabel, paintLedSign } from './trainSigns';
 /**
  * Canvas materials from the Astra remake (last-local-remake-astra @ afe9e89, src/scene/materials.ts).
  * Generated in the page, so the itch build stays self-contained.
@@ -105,6 +104,29 @@ interface LedSignEntry {
 
 const ledRegistry: LedSignEntry[] = [];
 
+export function paintLedSign(c: CanvasRenderingContext2D, text: string) {
+  c.fillStyle = '#14170f';
+  c.fillRect(0, 0, 672, 74);
+  c.textBaseline = 'middle';
+  c.font = '900 58px Arial, sans-serif';
+  c.fillStyle = '#ffc060';
+  c.shadowColor = '#ffab40';
+  c.shadowBlur = 2;
+  const msg = text.toUpperCase();
+  const w = c.measureText(msg).width;
+  const scale = w > 0 ? Math.min(1, 644 / w) : 1;
+  c.save();
+  c.translate(336, 38);
+  c.scale(scale, 1);
+  c.textAlign = 'center';
+  c.fillText(msg, 0, 0);
+  c.restore();
+  c.shadowBlur = 0;
+  c.fillStyle = 'rgba(19,19,10,.34)';
+  for (let x = 0; x < 672; x += 4) c.fillRect(x, 0, 1, 74);
+  for (let y = 0; y < 74; y += 4) c.fillRect(0, y, 672, 1);
+}
+
 export function ledSign(text: string) {
   const mat = signTexture(672, 74, (c) => paintLedSign(c, text));
   const tex = mat.map as THREE.CanvasTexture;
@@ -122,8 +144,16 @@ export function setLedSignText(text: string) {
   }
 }
 
-export function label(text: string, kind: 'warning' | 'fleet' | 'route', width: number, height: number) {
-  return signTexture(width, height, (ctx) => paintCarLabel(ctx, text, width, height, kind));
+export function label(text: string, bg: string, fg: string, width = 512, height = 96) {
+  return signTexture(width, height, (c) => {
+    c.fillStyle = bg;
+    c.fillRect(0, 0, width, height);
+    c.font = 'bold ' + Math.floor(height * 0.65) + 'px Arial';
+    c.textBaseline = 'middle';
+    c.textAlign = 'center';
+    c.fillStyle = fg;
+    c.fillText(text, width / 2, height * 0.52, width * 0.94);
+  });
 }
 
 export function glassMaterial() {
