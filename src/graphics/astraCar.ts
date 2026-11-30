@@ -7,8 +7,9 @@
  * light pool, single-strip flicker and slow dim keep driving them.
  */
 import * as THREE from 'three';
-import { Parts, placeDoor, placeInMain, seatShell, standard, windowGasket } from './astraGeometry';
+import { Parts, placeDoor, placeInMain, standard, windowGasket } from './astraGeometry';
 import { brushedMaterial, floorMaterial, glassMaterial, label, ledSign } from './astraMaterials';
+import { addR160BenchBay, createSeatMaterial } from './seatBench';
 export interface AstraLeaf {
   g: THREE.Group;
   x0: number;
@@ -43,17 +44,16 @@ export function createAstraCar(): AstraCar {
   const joint = standard('#5d5e56', 0.27, 0.56);
   const ceiling = standard('#c9cdc3', 0.18, 0.68);
   const dark = standard('#353933', 0.45, 0.54);
-  const under = standard('#68655a', 0.46, 0.53);
   const seal = standard('#373c36', 0.13, 0.7);
   const shoe = standard('#7f7f72', 0.7, 0.31);
-  const seatMats = ['#cc6428', '#d58934', '#e5ab48', '#c66b2d'].map((color) => new THREE.MeshStandardMaterial({ color, metalness: 0.1, roughness: 0.245 }));
+  const seatMat = createSeatMaterial('standard');
   const sideGlass = glassMaterial();
   const doorGlass = new THREE.MeshBasicMaterial({
     color: '#3f514c', transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide,
   });
   const floor = parts.face(0, -0.002, 0, 3.32, carLength, 0, floorMaterial());
   floor.rotation.x = -Math.PI / 2;
-  const shell = seatShell();
+  const benchGeos: THREE.BufferGeometry[] = [];
   parts.box(0, 2.68, 0, 3.28, 0.15, carLength, ceiling);
   for (const s of [-1, 1]) {
     parts.box(s * 1.59, 0.12, 0, 0.07, 0.24, carLength, dark);
@@ -121,25 +121,21 @@ export function createAstraCar(): AstraCar {
         parts.box(side * 1.542, 1.43, wz + winLen * 0.22, 0.047, 0.74, 0.012, seal);
         parts.box(side * 1.52, 1.63, wz + winLen * 0.22, 0.026, 0.046, 0.093, trim);
       }
-      const seatCount = Math.floor((len - 0.2) / 0.472);
-      const seatSpace = (len - 0.23) / seatCount;
-      parts.box(side * 1.38, 0.269, z, 0.39, 0.31, len - 0.075, under);
-      parts.box(side * 1.26, 0.414, z, 0.51, 0.105, len - 0.09, shoe, 'seat');
-      parts.box(side * 1.172, 0.232, z, 0.009, 0.104, len - 0.12, dark);
-      parts.box(side * 1.166, 0.234, z, 0.008, 0.08, len - 0.2, under);
-      for (let i = 0; i < seatCount; i++) {
-        const pos = z + (i - (seatCount - 1) * 0.5) * seatSpace;
-        const m = seatMats[[0, 1, 2, 2, 1, 0, 3, 1][(i + k) % 8]];
-        const obj = parts.mesh(shell, m, side * 1.59, 0, pos, 'seat');
-        obj.rotation.y = side > 0 ? Math.PI : 0;
-        obj.scale.z = seatSpace / 0.472;
-      }
-      for (const edge of [start + 0.07, end - 0.07]) {
-        parts.pipe([[side * 1.54, 0.9, edge], [side * 1.47, 0.925, edge], [side * 1.13, 0.79, edge], [side * 1.015, 0.697, edge], [side * 1.01, 0.42, edge], [side * 1.09, 0.32, edge]], 0.017, chrome);
-        parts.rod([side * 0.994, 0, edge], [side * 0.994, 2.164, edge], 0.019, chrome);
-        for (const yy of [0.016, 0.065, 2.128]) parts.rod([side * 0.994, yy, edge], [side * 0.994, yy + 0.018, edge], yy === 0.016 ? 0.061 : 0.03, chrome);
-        parts.pipe([[side * 0.995, 2.0, edge], [side * 0.99, 2.15, edge], [side * 1.017, 2.3, edge], [side * 1.14, 2.42, edge]], 0.016, chrome);
-      }
+      benchGeos.push(
+        addR160BenchBay(parts, {
+          side,
+          start,
+          end,
+          bayIndex: k,
+          seatMat,
+          brushed,
+          trim,
+          chrome,
+          dark,
+          rubber,
+          stepsPerSeat: 6,
+        }),
+      );
     }
 
     for (const z of ASTRA_DOOR_X) {
@@ -199,7 +195,7 @@ export function createAstraCar(): AstraCar {
   }
 
   root.add(parts.batch());
-  shell.dispose();
+  for (const g of benchGeos) g.dispose();
 
   const tubeGeo = new THREE.BoxGeometry(lightWidth, 0.047, 2.503);
   const tubes = tubeSpots.map(({ s, z }) => {

@@ -12,9 +12,24 @@ export default defineConfig(({ mode }) => {
     base: offline ? './' : '/',
     plugins: [react(), tailwindcss()],
     resolve: {
+      dedupe: ['react', 'react-dom', 'three'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
       },
+    },
+    optimizeDeps: {
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'lucide-react',
+        'three',
+        'three/examples/jsm/geometries/RoundedBoxGeometry.js',
+        'three/examples/jsm/utils/BufferGeometryUtils.js',
+        'three/examples/jsm/loaders/GLTFLoader.js',
+      ],
     },
     build: offline
       ? {

@@ -4,9 +4,10 @@
  * Ceiling lenses are unlit strips the original lighting code can hide and recolor.
  */
 import * as THREE from 'three';
-import { Parts, seatShell, standard, windowGasket } from './geometry';
+import { Parts, standard, windowGasket } from './geometry';
 import { adPoster, brushedMaterial, floorMaterial, glassMaterial, label, ledSign, releaseMaterial, routeMap } from './materials';
 import { DOOR_SLIDE_LOCAL, HEIGHT_SCALE, WIDTH_SCALE } from './fit';
+import { addR160BenchBay, createSeatMaterial } from '../seatBench';
 
 /** Same warm white as SubwayCarBuilder.LIGHT_ON. One material per lens so a cold-light anomaly can recolor just that tube. */
 const LENS_COLOR = 0xfff4de;
@@ -50,15 +51,14 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
   const endMat = brushedMaterial('#a4a69b');
   const throughGlass = new THREE.MeshBasicMaterial({ color: '#555f54', transparent: true, opacity: 0.25, depthWrite: false });
   const doorGlass = new THREE.MeshBasicMaterial({ color: '#3f514c', transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide });
-  const under = standard('#68655a');
   const seal = standard('#373c36');
   const shoe = standard('#7f7f72');
   const darkGlass = standard('#202822');
-  const seatMats = ['#cc6428', '#d58934', '#e5ab48', '#c66b2d'].map((color) => new THREE.MeshPhongMaterial({ color, specular: '#3c3a35', shininess: 75 }));
+  const seatMat = createSeatMaterial('phong');
   const sideGlass = glassMaterial();
   const floor = parts.face(0, -0.002, 0, 3.32, carLength, 0, floorMaterial());
   floor.rotation.x = -Math.PI / 2;
-  const shell = seatShell(8);
+  const benchGeos: THREE.BufferGeometry[] = [];
   parts.box(0, 2.68, 0, 3.28, 0.15, carLength, ceiling);
   for (const s of [-1, 1]) {
     parts.box(s * 1.59, 0.12, 0, 0.07, 0.24, carLength, dark);
@@ -138,25 +138,21 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
         parts.box(side * 1.542, 1.43, wz + winLen * 0.22, 0.047, 0.74, 0.012, seal);
         parts.box(side * 1.520, 1.63, wz + winLen * 0.22, 0.026, 0.046, 0.093, trim);
       }
-      const seatCount = Math.floor((len - 0.2) / 0.472);
-      const seatSpace = (len - 0.23) / seatCount;
-      parts.box(side * 1.38, 0.269, z, 0.39, 0.31, len - 0.075, under);
-      parts.box(side * 1.26, 0.414, z, 0.51, 0.105, len - 0.09, shoe, 'seat');
-      parts.box(side * 1.172, 0.232, z, 0.009, 0.104, len - 0.12, dark);
-      parts.box(side * 1.166, 0.234, z, 0.008, 0.080, len - 0.20, under);
-      for (let i = 0; i < seatCount; i++) {
-        const pos = z + (i - (seatCount - 1) * 0.5) * seatSpace;
-        const m = seatMats[[0, 1, 2, 2, 1, 0, 3, 1][(i + k) % 8]];
-        const obj = parts.mesh(shell, m, side * 1.59, 0, pos, 'seat');
-        obj.rotation.y = side > 0 ? Math.PI : 0;
-        obj.scale.z = seatSpace / 0.472;
-      }
-      for (const edge of [start + 0.07, end - 0.07]) {
-        parts.pipe([[side * 1.54, 0.90, edge], [side * 1.47, 0.925, edge], [side * 1.13, 0.79, edge], [side * 1.015, 0.697, edge], [side * 1.01, 0.42, edge], [side * 1.09, 0.32, edge]], 0.017, chrome);
-        parts.rod([side * 0.994, 0, edge], [side * 0.994, 2.164, edge], 0.019, chrome);
-        for (const yy of [0.016, 0.065, 2.128]) parts.rod([side * 0.994, yy, edge], [side * 0.994, yy + 0.018, edge], yy === 0.016 ? 0.061 : 0.030, chrome);
-        parts.pipe([[side * 0.995, 2.00, edge], [side * 0.99, 2.15, edge], [side * 1.017, 2.30, edge], [side * 1.14, 2.42, edge]], 0.016, chrome);
-      }
+      benchGeos.push(
+        addR160BenchBay(parts, {
+          side,
+          start,
+          end,
+          bayIndex: k,
+          seatMat,
+          brushed,
+          trim,
+          chrome,
+          dark,
+          rubber,
+          stepsPerSeat: 6,
+        }),
+      );
       const routeHere = (k === 2 || ((k + (side > 0 ? 1 : 0)) % 3 === 0));
       const posterId = (k + (side > 0 ? 1 : 2)) % 4;
       const posterWidth = routeHere ? Math.min(2.75, len - 0.22) : Math.min(1.48, len - 0.38);
@@ -262,7 +258,7 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
   }
 
   root.add(parts.batch());
-  shell.dispose();
+  for (const g of benchGeos) g.dispose();
   return {
     group: root,
     lenses,

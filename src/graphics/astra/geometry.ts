@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
+import { createSingleSeatShell } from '../seatBench'
 
 const cube=new T.BoxGeometry()
 const panel=new T.PlaneGeometry()
@@ -73,33 +74,7 @@ export function standard(color:T.ColorRepresentation){
 }
 
 export function seatShell(n=10){
-  // The rim rises on either side of a continuous scoop from the backrest to the front lip.
-  const contours=[
-    [.08,1.01],[.105,1.025],[.133,.99],[.137,.856],[.157,.692],
-    [.202,.569],[.302,.487],[.432,.470],[.498,.476],[.548,.482],
-    [.572,.463],[.574,.431],[.556,.409],[.399,.400],[.110,.525],[.054,.975],[.08,1.01],
-  ]
-  const p:number[]=[], idx:number[]=[],uv:number[]=[]
-  for(let j=0;j<contours.length;j++){
-    const [d,h]=contours[j]
-    for(let i=0;i<=n;i++){
-      const v=i/n*2-1
-      const lip=Math.pow(Math.abs(v),2.4)
-      const sideHeight=lip*(j<9?.041:.023)
-      p.push(d+lip*(j<5?.075:.014),h+sideHeight,.231*v)
-      uv.push(i/n,j/(contours.length-1))
-    }
-    if(j>0)for(let i=0;i<n;i++){
-      const a=(j-1)*(n+1)+i,b=a+n+1
-      idx.push(a,a+1,b,a+1,b+1,b)
-    }
-  }
-  const g=new T.BufferGeometry()
-  g.setAttribute('position',new T.Float32BufferAttribute(p,3))
-  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
-  g.setIndex(idx)
-  g.computeVertexNormals()
-  return g
+  return createSingleSeatShell(n)
 }
 
 

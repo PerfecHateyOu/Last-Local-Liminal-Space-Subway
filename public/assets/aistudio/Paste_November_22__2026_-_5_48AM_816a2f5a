@@ -1,0 +1,1136 @@
+diff --git a/src/game/anomalyManager.ts b/src/game/anomalyManager.ts
+index aa8729f..9d61d1f 100644
+--- a/src/game/anomalyManager.ts
++++ b/src/game/anomalyManager.ts
+@@ -99,9 +99,13 @@ export class AnomalyManager {
+             desc: 'One ceiling fluorescent light turned cold sterile blue',
+             apply: () => {
+               l.mat.color.set(0x8cc2ff); // cold blue, clear against the warm strip
++              // Astra tubes glow through their emissive channel; tint it too or
++              // the tube keeps glowing warm under a blue shell.
++              if (l.mat.emissive) l.mat.emissive.set(0x8cc2ff);
+             },
+             revert: () => {
+               l.mat.color.set(0xfff4de);
++              if (l.mat.emissive) l.mat.emissive.set(0xfff3ce);
+             },
+           };
+         },
+diff --git a/src/game/gameState.ts b/src/game/gameState.ts
+index 551851e..3708d7f 100644
+--- a/src/game/gameState.ts
++++ b/src/game/gameState.ts
+@@ -639,7 +639,11 @@ export class GameEngine {
+       cb.textureGen.drawRouteMap(m.canvas, 'normal');
+       m.tex.needsUpdate = true;
+     });
+-    cb.lightSegs.forEach((l) => l.mat.color.set(0xfff4de));
++    cb.lightSegs.forEach((l) => {
++      l.mat.color.set(0xfff4de);
++      // Astra tube materials glow via emissive; keep the reset in step.
++      if (l.mat.emissive) l.mat.emissive.set(0xfff3ce);
++    });
+     cb.panes.forEach((p) => (p.decal.visible = false));
+ 
+     cb.parents.forEach((p) => {
+@@ -1944,28 +1948,28 @@ export class GameEngine {
+         let nextX = this.eyePos.x + dx;
+         let nextZ = this.eyePos.z + dz;
+ 
+-        // Front gangway door collision (x = -9.0)
++        // Front gangway door collision (x = -11.88, Astra Car B bulkhead)
+         const frontDoorClosed = this.carBuilder.gangwayDoors.frontAngle < 0.45;
+         if (frontDoorClosed) {
+-          if (this.eyePos.x >= -8.9 && nextX < -8.9) nextX = -8.9;
+-          if (this.eyePos.x <= -9.1 && nextX > -9.1) nextX = -9.1;
++          if (this.eyePos.x >= -11.78 && nextX < -11.78) nextX = -11.78;
++          if (this.eyePos.x <= -11.98 && nextX > -11.98) nextX = -11.98;
+         }
+ 
+-        // Rear gangway door collision (x = +9.0)
++        // Rear gangway door collision (x = +11.88)
+         const rearDoorClosed = Math.abs(this.carBuilder.gangwayDoors.rearAngle) < 0.45;
+         if (rearDoorClosed) {
+-          if (this.eyePos.x <= 8.9 && nextX > 8.9) nextX = 8.9;
+-          if (this.eyePos.x >= 9.1 && nextX < 9.1) nextX = 9.1;
++          if (this.eyePos.x <= 11.78 && nextX > 11.78) nextX = 11.78;
++          if (this.eyePos.x >= 11.98 && nextX < 11.98) nextX = 11.98;
+         }
+ 
+         // Aisle width bounds
+-        const inGangway1 = nextX <= -8.9 && nextX >= -10.6;
+-        const inGangway2 = nextX >= 8.9 && nextX <= 10.6;
++        const inGangway1 = nextX <= -11.78 && nextX >= -13.5;
++        const inGangway2 = nextX >= 11.78 && nextX <= 13.5;
+         const maxZ = (inGangway1 || inGangway2) ? 0.38 : 0.72;
+         nextZ = Math.max(-maxZ, Math.min(maxZ, nextZ));
+ 
+-        // Train consist length limits
+-        nextX = Math.max(-27.0, Math.min(27.0, nextX));
++        // Train consist length limits (Cars A/C shifted out with the longer Car B)
++        nextX = Math.max(-29.9, Math.min(29.9, nextX));
+ 
+         // Standing passengers: don't walk into them (see game/personKeepOut.ts)
+         const kept = pushOutOfCircles(nextX, nextZ, this.standingKeepOut(), this.eyePos.x, this.eyePos.z);
+@@ -1984,24 +1988,24 @@ export class GameEngine {
+       }
+ 
+       // Check gangway door proximity
+-      if (this.eyePos.x < -7.6 && this.eyePos.x > -10.4) {
++      if (this.eyePos.x < -10.5 && this.eyePos.x > -13.3) {
+         this.nearGangwayDoor = 'front';
+-      } else if (this.eyePos.x > 7.6 && this.eyePos.x < 10.4) {
++      } else if (this.eyePos.x > 10.5 && this.eyePos.x < 13.3) {
+         this.nearGangwayDoor = 'rear';
+       } else {
+         this.nearGangwayDoor = null;
+       }
+ 
+       // Current car index
+-      if (this.eyePos.x < -10.2) {
++      if (this.eyePos.x < -13.1) {
+         this.currentCarIndex = 0; // Car A
+-      } else if (this.eyePos.x > 10.2) {
++      } else if (this.eyePos.x > 13.1) {
+         this.currentCarIndex = 2; // Car C
+       } else {
+         this.currentCarIndex = 1; // Car B (Mid)
+       }
+ 
+-      this.isCrossingGangway = (this.eyePos.x >= -10.6 && this.eyePos.x <= -8.8) || (this.eyePos.x >= 8.8 && this.eyePos.x <= 10.6);
++      this.isCrossingGangway = (this.eyePos.x >= -13.5 && this.eyePos.x <= -11.68) || (this.eyePos.x >= 11.68 && this.eyePos.x <= 13.5);
+       audioEngine.gangwayWind(this.isCrossingGangway ? 1.0 : (this.nearGangwayDoor ? 0.4 : 0.0));
+     }
+ 
+diff --git a/src/graphics/astraCar.ts b/src/graphics/astraCar.ts
+new file mode 100644
+index 0000000..22be81e
+--- /dev/null
++++ b/src/graphics/astraCar.ts
+@@ -0,0 +1,245 @@
++/**
++ * Astra's subway car, ported from the Astra Last Local remake (src/scene/car.ts)
++ * into the real game's scene system. The shell — floor, walls, windows, scoop seats,
++ * poles, sliding doors, ceiling tubes, end bulkheads — is Astra's geometry and
++ * materials, built in Astra's own coordinates (length along Z, walls at x=±1.6)
++ * inside a holder group rotated y=+90°, which maps Astra's length onto the real
++ * game's X axis and Astra's platform side (+x) onto the real game's platform
++ * side (-z). No scaling: Astra's proportions are exact.
++ *
++ * Adaptations from the remake original (see the patch NOTES.md for the full map):
++ * - Astra's update()/poster-swap orchestration is NOT imported. The car's moving
++ *   parts are handed to SubwayCarBuilder as plain handles (door groups, tube lens
++ *   meshes + materials) and driven through the real game's existing interfaces
++ *   (farLeaves, lightSegs).
++ * - Astra's poster/route-map faces and frames are omitted: the real game's canvas
++ *   ads and route maps mount on the same frieze band.
++ * - Astra's simplified adjacent-car shells are omitted: the real game's Cars A
++ *   and C (with their passengers) stay.
++ * - Astra's end bulkheads are solid with a decorative door; here the centre door
++ *   assembly is omitted and the bulkhead panels are split to leave a real
++ *   doorway, so the real game's swinging gangway doors and inter-car traversal
++ *   keep working. The bulkhead windows, fleet number, and G bullet stay.
++ * - The LED signs are static ('G   COURT SQ' — the ride is always Court Sq-bound).
++ * - Tube lenses are kept as individual meshes (not merged by Parts.batch()) so
++ *   the builder can toggle them one by one as light segments.
++ */
++import * as T from 'three'
++import { Parts, seatShell, standard, windowGasket } from './astraGeometry'
++import { brushedMaterial, floorMaterial, glassMaterial, label, ledSign } from './astraMaterials'
++
++const carLength=23.8
++const doorCenters=[-8.45,-2.85,2.85,8.45]
++const spans=[[-11.81,-9.19],[-7.71,-3.59],[-2.11,2.11],[3.59,7.71],[9.19,11.81]]
++const signRot=(side:number)=>-side*Math.PI/2
++const lightWidth=.24
++
++export interface AstraDoor {
++  group: T.Group
++  /** Slide direction along the car's length axis (+1 / -1). */
++  dir: number
++  /** Doorway centre, in Astra length coordinates (= real-game x once rotated). */
++  z: number
++  /** True for the platform side (Astra +x, real-game -z): the doors that open. */
++  platformSide: boolean
++}
++
++export interface AstraTube {
++  mesh: T.Mesh
++  mat: T.MeshStandardMaterial
++  /** Fixture centre along the car's length (= real-game x once rotated). */
++  z: number
++  /** Wall side in Astra coordinates (+1 = platform side). */
++  side: number
++}
++
++export interface AstraCar {
++  /** The car in Astra coordinates, wrapped in a holder rotated onto the real game's axes. Add this to carGroup. */
++  holder: T.Group
++  doors: AstraDoor[]
++  tubes: AstraTube[]
++}
++
++export function createAstraCar(): AstraCar {
++  const root=new T.Group(), parts=new Parts()
++  const wall=standard('#c7c6b9',.19,.54), trim=brushedMaterial('#a9aaa1'),brushed=brushedMaterial('#c3c4b9',.67)
++  const chrome=standard('#e2e4df',.96,.145), rubber=standard('#252a27',.09,.81), joint=standard('#5d5e56',.27,.56)
++  const ceiling=standard('#c9cdc3',.18,.68), dark=standard('#353933',.45,.54), endMat=brushedMaterial('#a4a69b')
++  const under=standard('#68655a',.46,.53),seal=standard('#373c36',.13,.70)
++  const shoe=standard('#7f7f72',.70,.31), darkGlass=standard('#202822',.33,.29)
++  const seatMats=['#cc6428','#d58934','#e5ab48','#c66b2d'].map(col=>standard(col,.10,.245))
++  const sideGlass=glassMaterial()
++  const floor=parts.face(0,-.002,0,3.32,carLength,0,floorMaterial())
++  floor.rotation.x=-Math.PI/2
++  const shell=seatShell()
++  parts.box(0,2.68,0,3.28,.15,carLength,ceiling)
++  for(const s of [-1,1]){
++    parts.box(s*1.59,.12,0,.07,.24,carLength,dark)
++    parts.box(s*1.6,2.1,0,.10,.64,carLength,wall)
++    const slope=parts.box(s*1.32,2.42,0,.68,.08,carLength,ceiling)
++    slope.rotation.z=-s*.43
++    parts.box(s*.94,2.583,0,.032,.035,carLength,chrome)
++    parts.box(s*.79,2.612,0,.012,.011,carLength,joint)
++    parts.box(s*.35,2.610,0,.009,.008,carLength,joint)
++    for(let j=0;j<12;j++){
++      const z=-10.88+j*1.98
++      parts.box(0,2.606,z,1.70,.012,.015,joint)
++      for(const x of [-.72,0,.72])parts.box(x,2.600,z+.035,.012,.012,.017,dark)
++      const grate=parts.box(s*.64,2.599,z+.19,.25,.014,.31,trim)
++      for(let b=0;b<9;b++)parts.box(grate.position.x,2.587,z+.072+b*.031,.20,.005,.009,dark)
++    }
++    parts.rod([s*.98,2.16,-11.79],[s*.98,2.16,11.79],.020,chrome)
++    parts.rod([s*1.49,1.90,-11.79],[s*1.49,1.90,11.79],.012,chrome)
++  }
++  const tubes:T.MeshStandardMaterial[]=[]
++  for(let j=0;j<9;j++){
++    const z=-10.48+j*2.62
++    for(const s of [-1,1]){
++      const lamp=new T.MeshStandardMaterial({color:'#eeebd8',emissive:'#fff3ce',emissiveIntensity:2.4,roughness:.31})
++      tubes.push(lamp)
++      const support=parts.box(s*1.21,2.431,z,lightWidth+.07,.07,2.57,trim)
++      support.rotation.z=-s*.38
++      const lens=parts.bevel(s*1.21,2.405,z,lightWidth,.047,2.503,.019,lamp,'light')
++      lens.rotation.z=-s*.38
++      parts.box(s*1.21,2.387,z+1.24,.26,.037,.027,chrome,'light').rotation.z=-s*.38
++      for(const u of [-.11,.11])parts.box(s*1.21+u,2.41-s*u*.42,z,.008,.007,2.49,chrome)
++      // A faint central seam joins the two opal diffusers in each fixture.
++      parts.box(s*1.21,2.378,z,.004,.003,2.493,ceiling)
++    }
++  }
++  const stickers=label('Do not lean on door','#cdc7b6','#343831',512,75)
++  const fleet=label('5632','#242924','#e2e2d3',280,108)
++  const greenBullet=label('G','#63813a','#f5f5e8',80,80)
++  const led=ledSign('G   COURT SQ')
++  const doors:AstraDoor[]=[]
++  const addWallPane=(p:Parts,s:number,xc:number,y:number,z:number,w:number,h:number,mat:T.Material,target?:string)=>p.face(s*xc,y,z,w,h,signRot(s),mat,target)
++  for(const side of [-1,1]){
++    for(let k=0;k<spans.length;k++){
++      const [start,end]=spans[k],z=(start+end)*.5,len=end-start
++      parts.box(side*1.605,.49,z,.10,.98,len,wall)
++      parts.box(side*1.606,1.965,z,.10,.25,len,wall)
++      for (const edge of [start+.055,end-.055])parts.box(side*1.605,1.395,edge,.10,.84,.11,brushed)
++      const windowCount=len>3?2:1, winLen=(len-.18)/windowCount
++      for(let wi=0;wi<windowCount;wi++){
++        const wz=start+.09+winLen*(wi+.5), h=.83
++        // The window opens onto real tunnel and station geometry beyond the glass.
++        for(const offset of [-1,1]){
++          parts.box(side*1.552,1.397+offset*h*.5,wz,.062,.036,winLen,brushed)
++          parts.box(side*1.547,1.397+offset*(h*.5-.037),wz,.035,.051,winLen-.046,rubber)
++          parts.box(side*1.552,1.397,wz+offset*winLen*.5,.054,h,.035,brushed)
++          parts.box(side*1.547,1.397,wz+offset*(winLen*.5-.034),.033,h-.033,.045,rubber)
++        }
++        const rim=parts.mesh(windowGasket(winLen-.018,h-.01,.047,.09),brushed,side*1.525,1.397,wz)
++        rim.rotation.y=signRot(side)
++        const inner=parts.mesh(windowGasket(winLen-.067,h-.057,.039,.077),rubber,side*1.523,1.397,wz)
++        inner.rotation.y=signRot(side)
++        addWallPane(parts,side,1.596,1.397,wz,winLen-.087,h-.11,sideGlass)
++        parts.box(side*1.568,1.007,wz,.054,.036,winLen,brushed)
++        parts.box(side*1.542,1.43,wz+winLen*.22,.047,.74,.012,seal)
++        parts.box(side*1.520,1.63,wz+winLen*.22,.026,.046,.093,trim)
++      }
++      const seatCount=Math.floor((len-.2)/.472),seatSpace=(len-.23)/seatCount
++      parts.box(side*1.38,.269,z,.39,.31,len-.075,under)
++      parts.box(side*1.26,.414,z,.51,.105,len-.09,shoe,'seat')
++      parts.box(side*1.172,.232,z,.009,.104,len-.12,dark)
++      parts.box(side*1.166,.234,z,.008,.080,len-.20,under)
++      for(let i=0;i<seatCount;i++){
++        const pos=z+(i-(seatCount-1)*.5)*seatSpace
++        const m=seatMats[[0,1,2,2,1,0,3,1][(i+k)%8]]
++        const obj=parts.mesh(shell,m,side*1.59,0,pos,'seat')
++        obj.rotation.y=side>0?Math.PI:0
++        obj.scale.z=seatSpace/.472
++      }
++      for(const edge of [start+.07,end-.07]){
++        parts.pipe([[side*1.54,.90,edge],[side*1.47,.925,edge],[side*1.13,.79,edge],[side*1.015,.697,edge],[side*1.01,.42,edge],[side*1.09,.32,edge]],.017,chrome)
++        parts.rod([side*.994,0,edge],[side*.994,2.164,edge],.019,chrome)
++        for(const yy of [.016,.065,2.128])parts.rod([side*.994,yy,edge],[side*.994,yy+.018,edge],yy===.016?.061:.030,chrome)
++        parts.pipe([[side*.995,2.00,edge],[side*.99,2.15,edge],[side*1.017,2.30,edge],[side*1.14,2.42,edge]],.016,chrome)
++      }
++      // Port: Astra's poster/route-map frames and faces stood here. The real
++      // game's canvas ads and route maps mount on this frieze band instead.
++    }
++
++    for(const z of doorCenters){
++      const width=1.48
++      parts.box(side*1.602,2.05,z,.09,.35,width,brushed)
++      parts.box(side*1.526,1.965,z,.10,.05,width+.055,trim,'doors')
++      parts.box(side*1.524,2.21,z,.080,.182,1.17,dark,'doors')
++      const holder=new Parts()
++      const display=addWallPane(holder,side,1.477,2.21,z,1.10,.121,led,'doors')
++      root.add(display)
++      for(const d of [-1,1]){
++        parts.box(side*1.60,.973,z+d*.755,.134,1.95,.046,brushed,'doors')
++        parts.box(side*1.61,.018,z,.3,.028,width,trim,'doors')
++        const door=new Parts()
++        const center=d*.367,ww=.734
++        // Steel door leaves with a glazed opening, kick plates and center collision strip.
++        door.box(side*1.587,.438,center,.075,.876,ww,brushed,'doors')
++        door.box(side*1.587,1.845,center,.075,.20,ww,brushed,'doors')
++        for(const e of [-1,1])door.box(side*1.587,1.31,center+e*.298,.075,.88,.135,brushed,'doors')
++        for(const v of [-1,1]){
++          door.box(side*1.541,1.305+v*.44,center,.032,.039,.508,rubber,'doors')
++          door.box(side*1.541,1.305,center+v*.253,.032,.898,.039,rubber,'doors')
++        }
++        const glass=new T.MeshStandardMaterial({color:'#3f514c',transparent:true,opacity:.23,metalness:.69,roughness:.16,depthWrite:false,side:T.DoubleSide})
++        addWallPane(door,side,1.586,1.31,center,.478,.849,glass,'doors')
++        door.box(side*1.540,.969,center-d*.358,.034,1.91,.019,seal,'doors')
++        door.box(side*1.542,.139,center,.022,.264,.701,trim,'doors')
++        addWallPane(door,side,1.542,.738,center,.318,.047,stickers,'doors')
++        for(const e of [-1,1])door.box(side*1.535,.713,center+e*.168,.009,.009,.009,dark,'doors')
++        const obj=door.batch()
++        obj.position.z=z
++        root.add(obj)
++        doors.push({group:obj,dir:d,z,platformSide:side>0})
++      }
++    }
++    for(let k=0;k<15;k++){
++      const z=-10.67+k*1.52
++      if(Math.abs(z)>11.6)continue
++      parts.rod([side*.982,2.153,z],[side*.982,2.045,z],.011,chrome)
++      parts.pipe([[side*.984,2.045,z],[side*.984,2.008,z-.035],[side*.983,1.950,z-.071],[side*.98,1.915,z-.068],[side*.98,1.892,z],[side*.98,1.915,z+.068],[side*.983,1.95,z+.071],[side*.984,2.008,z+.035]],.012,shoe,undefined,true)
++    }
++  }
++  for(const far of [-1,1]){
++    const z=far*11.88, ry=far===-1?0:Math.PI
++    // The open end-window looks across a short inter-car gap into car A or C.
++    // Port: the lower bulkhead panel is split into two side panels and the top
++    // panel raised, leaving a doorway (|x| < ~0.51, up to y=2.02) where Astra's
++    // decorative end door stood; the real game's gangway door fills it.
++    for(const s of [-1,1]) parts.box(s*1.06,.542,z,1.10,1.084,.112,endMat)
++    parts.box(0,2.28,z,3.22,.52,.112,endMat)
++    for(const side of [-1,1]) parts.box(side*1.085,1.46,z,1.05,.76,.112,endMat)
++    for(const s of [-1,1]){
++      parts.bevel(s*1.01,1.39,z-far*.073,.75,.91,.053,.025,rubber)
++      parts.bevel(s*1.01,1.39,z-far*.105,.68,.839,.035,.019,darkGlass)
++      parts.box(s*.93,1.45,z-far*.139,.019,.83,.019,trim)
++      parts.box(s*1.01,.812,z-far*.064,.88,.054,.067,chrome)
++      parts.face(s*1.12,2.03,z-far*.075,.35,.129,ry,fleet)
++      for(let j=0;j<11;j++)parts.box(s*1.02,.26+j*.038,z-far*.061,.51,.011,.008,dark)
++    }
++    parts.face(-.545,1.81,z-far*.07,.132,.132,ry,greenBullet)
++    parts.box(0,2.500,z-far*.055,2.09,.058,.052,trim)
++    // Port: Astra's adjacent-car shells stood here; the real game's Cars A/C stay.
++  }
++
++  // Pull the tube lenses out of the batch: each keeps its own mesh so the
++  // builder can toggle it as an individual light segment.
++  const lensMeshes:T.Mesh[]=[]
++  for(const child of [...parts.group.children]){
++    if(child instanceof T.Mesh && tubes.includes(child.material as T.MeshStandardMaterial)){
++      parts.group.remove(child)
++      lensMeshes.push(child)
++      root.add(child)
++    }
++  }
++  root.add(parts.batch())
++
++  const holder=new T.Group()
++  holder.rotation.y=Math.PI/2
++  holder.add(root)
++
++  const tubeHandles:AstraTube[]=lensMeshes
++    .map(mesh=>({mesh, mat:mesh.material as T.MeshStandardMaterial, z:mesh.position.z, side:Math.sign(mesh.position.x)}))
++    .sort((a,b)=>a.z-b.z||a.side-b.side)
++  return { holder, doors, tubes: tubeHandles }
++}
+diff --git a/src/graphics/astraGeometry.ts b/src/graphics/astraGeometry.ts
+new file mode 100644
+index 0000000..a219de0
+--- /dev/null
++++ b/src/graphics/astraGeometry.ts
+@@ -0,0 +1,128 @@
++/**
++ * Ported verbatim from the Astra Last Local remake (src/scene/geometry.ts):
++ * the Parts batching builder, the scoop seat shell, and the window gasket profile.
++ * See the NOTES.md delivered with the astra-car-port patch for the port map.
++ */
++import * as T from 'three'
++import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
++import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
++
++const cube=new T.BoxGeometry()
++const panel=new T.PlaneGeometry()
++type Point=[number,number,number]
++
++export class Parts {
++  group=new T.Group()
++  mesh(geo:T.BufferGeometry, material:T.Material, x:number,y:number,z:number, target?:string) {
++    const obj=new T.Mesh(geo,material)
++    obj.position.set(x,y,z)
++    if(target)obj.userData.target=target
++    this.group.add(obj)
++    return obj
++  }
++  box(x:number,y:number,z:number,w:number,h:number,d:number,mat:T.Material,target?:string){
++    const obj=this.mesh(cube,mat,x,y,z,target)
++    obj.scale.set(w,h,d)
++    return obj
++  }
++  bevel(x:number,y:number,z:number,w:number,h:number,d:number,r:number,mat:T.Material,target?:string){
++    return this.mesh(new RoundedBoxGeometry(w,h,d,2,r),mat,x,y,z,target)
++  }
++  face(x:number,y:number,z:number,w:number,h:number,ry:number,mat:T.Material,target?:string){
++    const obj=this.mesh(panel,mat,x,y,z,target)
++    obj.scale.set(w,h,1)
++    obj.rotation.y=ry
++    return obj
++  }
++  rod(a:Point,b:Point,r:number,mat:T.Material,target?:string,sides=12){
++    const p=new T.Vector3(...a), q=new T.Vector3(...b)
++    const delta=q.clone().sub(p)
++    const center=p.add(q).multiplyScalar(.5)
++    const geo=new T.CylinderGeometry(r,r,delta.length(),sides)
++    const obj=this.mesh(geo,mat,center.x,center.y,center.z,target)
++    obj.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),delta.normalize())
++    return obj
++  }
++  pipe(points:Point[],r:number,mat:T.Material,target?:string,closed=false){
++    const curve=new T.CatmullRomCurve3(points.map(p=>new T.Vector3(...p)),closed,'centripetal')
++    return this.mesh(new T.TubeGeometry(curve,points.length*4,r,8,closed),mat,0,0,0,target)
++  }
++  batch(){
++    const bins=new Map<string,{material:T.Material, target:string, geometries:T.BufferGeometry[]}>()
++    for(const child of this.group.children){
++      if(!(child instanceof T.Mesh))continue
++      const mat=child.material as T.Material
++      const target=child.userData.target??''
++      const key=mat.uuid+target
++      if(!bins.has(key)) bins.set(key,{material:mat,target,geometries:[]})
++      child.updateMatrix()
++      const geo=child.geometry.index?child.geometry.toNonIndexed():child.geometry.clone()
++      geo.applyMatrix4(child.matrix)
++      for(const attr of Object.keys(geo.attributes))if(attr!=='position'&&attr!=='normal'&&attr!=='uv')geo.deleteAttribute(attr)
++      bins.get(key)!.geometries.push(geo)
++    }
++    this.group.clear()
++    for(const data of bins.values()){
++      const geo=mergeGeometries(data.geometries,false)
++      if(!geo)throw new Error('Incompatible subway geometry')
++      const mesh=new T.Mesh(geo,data.material)
++      if(data.target)mesh.userData.target=data.target
++      this.group.add(mesh)
++      data.geometries.forEach(g=>g.dispose())
++    }
++    return this.group
++  }
++}
++
++export function standard(color:T.ColorRepresentation, metalness=0,roughness=.64){
++  return new T.MeshStandardMaterial({color,metalness,roughness})
++}
++
++export function seatShell(){
++  // The rim rises on either side of a continuous scoop from the backrest to the front lip.
++  const contours=[
++    [.08,1.01],[.105,1.025],[.133,.99],[.132,.933],[.137,.856],[.143,.77],
++    [.157,.692],[.177,.629],[.202,.569],[.245,.516],[.302,.487],[.367,.473],
++    [.432,.470],[.498,.476],[.548,.482],[.572,.463],[.574,.431],[.556,.409],
++    [.505,.402],[.399,.400],[.288,.408],[.182,.446],[.110,.525],[.075,.702],[.054,.975],[.08,1.01],
++  ]
++  const n=16, p:number[]=[], idx:number[]=[],uv:number[]=[]
++  for(let j=0;j<contours.length;j++){
++    const [d,h]=contours[j]
++    for(let i=0;i<=n;i++){
++      const v=i/n*2-1
++      const lip=Math.pow(Math.abs(v),2.4)
++      const sideHeight=lip*(j<14?.041:.023)
++      p.push(d+lip*(j<8?.075:.014),h+sideHeight,.231*v)
++      uv.push(i/n,j/(contours.length-1))
++    }
++    if(j>0)for(let i=0;i<n;i++){
++      const a=(j-1)*(n+1)+i,b=a+n+1
++      idx.push(a,a+1,b,a+1,b+1,b)
++    }
++  }
++  const g=new T.BufferGeometry()
++  g.setAttribute('position',new T.Float32BufferAttribute(p,3))
++  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
++  g.setIndex(idx)
++  g.computeVertexNormals()
++  return g
++}
++
++
++// Sheet-metal trim and a radiused rubber gasket wrap the corners of each glazing panel.
++export function windowGasket(w:number,h:number,thickness:number,radius:number) {
++  const round = (path:T.Path, width:number,height:number,r:number) => {
++    const a=width/2,b=height/2
++    path.moveTo(-a+r,-b)
++    path.lineTo(a-r,-b); path.quadraticCurveTo(a,-b,a,-b+r)
++    path.lineTo(a,b-r); path.quadraticCurveTo(a,b,a-r,b)
++    path.lineTo(-a+r,b); path.quadraticCurveTo(-a,b,-a,b-r)
++    path.lineTo(-a,-b+r); path.quadraticCurveTo(-a,-b,-a+r,-b)
++  }
++  const shape=new T.Shape(), hole=new T.Path()
++  round(shape,w,h,radius)
++  round(hole,w-2*thickness,h-2*thickness,Math.max(.015,radius-thickness))
++  shape.holes.push(hole)
++  return new T.ShapeGeometry(shape,5)
++}
+diff --git a/src/graphics/astraMaterials.ts b/src/graphics/astraMaterials.ts
+new file mode 100644
+index 0000000..cf90392
+--- /dev/null
++++ b/src/graphics/astraMaterials.ts
+@@ -0,0 +1,152 @@
++/**
++ * Ported from the Astra Last Local remake (src/scene/materials.ts): the canvas-texture
++ * materials Astra's car is skinned with — environment map, speckled floor, brushed
++ * metal, safety glass, and the sign/label painters the car uses for its LED displays,
++ * door stickers, fleet number, and G bullet.
++ *
++ * Not ported: Astra's routeMap() and adPoster() (they draw Astra's own route and ads;
++ * the real game's canvas ads and route maps take their place) and releaseMaterial()
++ * (only needed by Astra's runtime LED/poster swapping, which this port doesn't use).
++ */
++import * as T from 'three'
++
++function canvas(width: number, height: number, paint: (c: CanvasRenderingContext2D) => void) {
++  const surface = document.createElement('canvas')
++  surface.width = width
++  surface.height = height
++  const c = surface.getContext('2d')!
++  paint(c)
++  const texture = new T.CanvasTexture(surface)
++  texture.colorSpace = T.SRGBColorSpace
++  texture.anisotropy = 4
++  return texture
++}
++
++function noise(seed: number) {
++  return () => {
++    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
++    return seed / 4294967296
++  }
++}
++
++export function environmentMap() {
++  const tex = canvas(768, 384, c => {
++    const grad = c.createLinearGradient(0, 0, 0, 384)
++    for (const [p, col] of [[0,'#b9bcb7'],[.2,'#e6e7d8'],[.32,'#958f7e'],[.42,'#686556'],[.48,'#252b2c'],[.51,'#88877b'],[.56,'#373d3c'],[.68,'#c48c45'],[.72,'#55524a'],[1,'#30352f']] as const) grad.addColorStop(p,col)
++    c.fillStyle = grad
++    c.fillRect(0,0,768,384)
++    for (let i=0;i<8;i++) {
++      c.fillStyle='#fafbec'
++      c.fillRect(i*96+6,83,78,10)
++      c.fillStyle='#e5e8df'
++      c.fillRect(i*96+8,97,73,3)
++      c.fillStyle='#1d2626'
++      c.fillRect(i*96+8,154,70,44)
++      c.fillStyle='#b7b6a8'
++      c.fillRect(i*96+80,122,5,114)
++    }
++  })
++  tex.mapping = T.EquirectangularReflectionMapping
++  return tex
++}
++
++export function floorMaterial() {
++  const tex = canvas(512,512,c => {
++    c.fillStyle = '#636363'
++    c.fillRect(0,0,512,512)
++    const rnd = noise(64819)
++    for(let i=0;i<56000;i++){
++      const size=.5+rnd()*2.4
++      const shade=Math.round(43+rnd()*109)
++      c.fillStyle='rgb('+shade+','+shade+','+(shade-2)+')'
++      c.fillRect(rnd()*512,rnd()*512,size,size*(.4+rnd()))
++    }
++    c.strokeStyle='rgba(38,37,35,.44)'
++    c.lineWidth=1
++    c.strokeRect(.3,.3,511.5,511.5)
++  })
++  tex.wrapS=tex.wrapT=T.RepeatWrapping
++  tex.repeat.set(4,29)
++  return new T.MeshStandardMaterial({map:tex,metalness:.16,roughness:.43,envMapIntensity:.42})
++}
++
++export function brushedMaterial(color: T.ColorRepresentation, strength=0.72) {
++  const tex=canvas(256,256,c=>{
++    c.fillStyle='#e1e1df'
++    c.fillRect(0,0,256,256)
++    const rnd=noise(719)
++    for(let i=0;i<4100;i++){
++      c.fillStyle=rnd()>.4?'rgba(255,255,255,.17)':'rgba(23,25,23,.08)'
++      c.fillRect(rnd()*256,rnd()*256,2+rnd()*110,.2+rnd()*.4)
++    }
++  })
++  return new T.MeshStandardMaterial({color, map:tex, metalness:strength,roughness:.31,envMapIntensity:.8})
++}
++
++export function signTexture(width:number,height:number, fn:(c:CanvasRenderingContext2D)=>void) {
++  return new T.MeshBasicMaterial({map:canvas(width,height,fn),toneMapped:true})
++}
++
++export function ledSign(text:string){
++  return signTexture(672,74,c=>{
++    c.fillStyle='#14170f'
++    c.fillRect(0,0,672,74)
++    c.textBaseline='middle'
++    c.font='900 58px Arial, sans-serif'
++    c.fillStyle='#ffc060'
++    c.shadowColor='#ffab40'
++    c.shadowBlur=2
++    const msg=text.toUpperCase()
++    const scale=Math.min(1,644/c.measureText(msg).width)
++    c.save()
++    c.translate(336,38)
++    c.scale(scale,1)
++    c.textAlign='center'
++    c.fillText(msg,0,0)
++    c.restore()
++    c.shadowBlur=0
++    c.fillStyle='rgba(19,19,10,.34)'
++    for(let x=0;x<672;x+=4)c.fillRect(x,0,1,74)
++    for(let y=0;y<74;y+=4)c.fillRect(0,y,672,1)
++  })
++}
++
++export function label(text:string,bg:string,fg:string,width=512,height=96){
++  return signTexture(width,height,c=>{
++    c.fillStyle=bg
++    c.fillRect(0,0,width,height)
++    c.font='bold '+Math.floor(height*.65)+'px Arial'
++    c.textBaseline='middle'
++    c.textAlign='center'
++    c.fillStyle=fg
++    c.fillText(text,width/2,height*.52,width*.94)
++  })
++}
++
++export function glassMaterial() {
++  const texture=canvas(512,256,c=>{
++    const surface=c.createLinearGradient(0,0,0,256)
++    surface.addColorStop(0,'rgba(177,192,176,.13)')
++    surface.addColorStop(.5,'rgba(58,76,68,.10)')
++    surface.addColorStop(1,'rgba(168,133,91,.17)')
++    c.fillStyle=surface; c.fillRect(0,0,512,256)
++    // The opposing fixture and handrail leave a faint second image in two panes of safety glass.
++    c.save()
++    c.filter='blur(2px)'
++    for(const [y,w,opacity] of [[10,5,.24],[18,1,.15],[82,2,.12],[119,1,.1]]) {
++      c.lineWidth=w
++      c.strokeStyle='rgba(215,222,207,'+opacity+')'
++      c.beginPath(); c.moveTo(0,y); c.lineTo(512,y+9); c.stroke()
++    }
++    c.restore()
++    const rnd=noise(6715)
++    for(let i=0;i<1100;i++){
++      c.fillStyle='rgba(201,203,183,'+(rnd()*.10)+')'
++      c.fillRect(rnd()*512,rnd()*256,.4+rnd()*.85,.3+rnd()*1.2)
++    }
++  })
++  return new T.MeshStandardMaterial({
++    map:texture,color:'#bdc7bb',transparent:true,metalness:.69,roughness:.17,
++    envMapIntensity:1.08,depthWrite:false,side:T.DoubleSide,
++  })
++}
+diff --git a/src/graphics/subwayCarBuilder.ts b/src/graphics/subwayCarBuilder.ts
+index d13959f..b0234c3 100644
+--- a/src/graphics/subwayCarBuilder.ts
++++ b/src/graphics/subwayCarBuilder.ts
+@@ -10,6 +10,8 @@ import { ACROSS_ADS, NEAR_ADS, STOPS, AdDefinition } from '../constants';
+ import { TextureGenerator, hiDpiCanvas } from './textureGenerator';
+ import { CharacterBuilder, seededRandom } from './characterBuilder';
+ import { PersonObject } from '../types';
++import { createAstraCar } from './astraCar';
++import { brushedMaterial, environmentMap } from './astraMaterials';
+ 
+ export interface TargetEntry {
+   root: THREE.Object3D;
+@@ -33,8 +35,8 @@ export interface RouteMapObject {
+ }
+ 
+ export interface LightSegObject {
+-  m: THREE.Mesh;
+-  mat: THREE.MeshBasicMaterial;
++  m: THREE.Object3D;
++  mat: THREE.MeshStandardMaterial;
+   tid: string;
+ }
+ 
+@@ -237,6 +239,9 @@ export class SubwayCarBuilder {
+   }
+ 
+   public buildScene() {
++    // Astra's car is skinned in PBR materials that need an environment map to
++    // read as metal and glass; the game's Lambert/Basic materials ignore it.
++    if (!this.scene.environment) this.scene.environment = environmentMap();
+     this.setupLighting();
+     this.buildCar();
+     this.buildAdjacentCars();
+@@ -261,10 +266,10 @@ export class SubwayCarBuilder {
+     this.ambLight = new THREE.AmbientLight(0xffffff, 0.15);
+     this.scene.add(this.ambLight);
+ 
+-    // 4 interior car ceiling lights
+-    this.carLights = [-6, -2, 2, 6].map((x) => {
++    // 4 interior car ceiling lights (spread along Astra's longer car, just under its tubes)
++    this.carLights = [-9, -3, 3, 9].map((x) => {
+       const pl = new THREE.PointLight(0xfff0d4, 0.55, 9.5, 1.6);
+-      pl.position.set(x, 2.2, 0);
++      pl.position.set(x, 2.45, 0);
+       this.carGroup.add(pl);
+       return pl;
+     });
+@@ -279,184 +284,64 @@ export class SubwayCarBuilder {
+   }
+ 
+   private buildCar() {
+-    const mWall = new THREE.MeshLambertMaterial({ color: 0xc9ccc4 });
+-    const mLow = new THREE.MeshLambertMaterial({ color: 0x9fa49e });
+-    const mSeatOrange = new THREE.MeshLambertMaterial({ color: 0xd8782e });
+-    const mSeatYellow = new THREE.MeshLambertMaterial({ color: 0xdf9c32 });
+-    const mBase = new THREE.MeshLambertMaterial({ color: 0x4a4d4f });
+-    const mDoor = new THREE.MeshLambertMaterial({ color: 0xb2b7b2 });
+-    const mDark = new THREE.MeshBasicMaterial({ color: 0x060809 });
+-    const mSteel = new THREE.MeshStandardMaterial({
+-      color: 0xdcdede,
+-      metalness: 0.85,
+-      roughness: 0.22,
++    // Car B's shell is Astra's car (astraCar.ts), already rotated onto this
++    // game's axes: 23.8 m long (x), walls at z=±1.66, ceiling y≈2.68, platform
++    // side -z. Everything interactive is still this game's own, re-homed below.
++    const astra = createAstraCar();
++    this.carGroup.add(astra.holder);
++
++    // Ceiling tubes as light segments. Each lens mesh moves into an unrotated
++    // wrapper in carGroup (attach() preserves its world transform), so a
++    // segment's position.x is its true along-car coordinate — the lighting code
++    // and the anomaly NEAR_X filter read it exactly as before.
++    this.lightSegs = astra.tubes.map((t, i) => {
++      const wrap = new THREE.Group();
++      wrap.position.set(t.z, 2.405, -t.side * 1.21);
++      this.carGroup.add(wrap);
++      wrap.attach(t.mesh);
++      const tid = `light:${i}`;
++      this.registerTarget(wrap, tid, 'a ceiling light');
++      return { m: wrap, mat: t.mat, tid };
+     });
+ 
+-    // Floor with non-slip speckle texture
+-    const floorTex = this.textureGen.createFloorTexture();
+-    const floorMat = new THREE.MeshLambertMaterial({ map: floorTex });
+-    const floor = new THREE.Mesh(new THREE.BoxGeometry(18, 0.06, 3.06), floorMat);
+-    floor.position.set(0, -0.03, 0);
+-    this.carGroup.add(floor);
++    // Platform-side sliding doors, driven through the same farLeaves contract
++    // as before: gameState writes wrapper.position.x = x0 + side*0.62*doorOpen,
++    // which slides the attached Astra door group along the car's length.
++    this.farLeaves = [];
++    astra.doors
++      .filter((d) => d.platformSide)
++      .forEach((d) => {
++        const wrap = new THREE.Group();
++        wrap.position.set(d.z, 0, 0);
++        this.carGroup.add(wrap);
++        wrap.attach(d.group);
++        this.farLeaves.push({ g: wrap, x0: d.z, side: d.dir });
++      });
+ 
+-    // Tactile door entrance strips
++    // Tactile door entrance strips (at Astra's four platform doorways)
+     const tactileTex = this.textureGen.createTactileStripTexture();
+     const tactileMat = new THREE.MeshBasicMaterial({ map: tactileTex });
+-    [-4.5, 4.5].forEach((x) => {
++    [-8.45, -2.85, 2.85, 8.45].forEach((x) => {
+       const strip = new THREE.Mesh(new THREE.PlaneGeometry(1.36, 0.22), tactileMat);
+       strip.rotation.x = -Math.PI / 2;
+-      strip.position.set(x, 0.002, -1.38);
++      strip.position.set(x, 0.002, -1.42);
+       this.carGroup.add(strip);
+     });
+ 
+-    // Ceiling
+-    const ceil = new THREE.Mesh(new THREE.BoxGeometry(18, 0.06, 3.06), new THREE.MeshLambertMaterial({ color: 0xe6e4db }));
+-    ceil.position.set(0, 2.43, 0);
+-    this.carGroup.add(ceil);
+-
+-    // Ceiling Lights (continuous luminaire strip)
+-    const LIGHT_ON = SubwayCarBuilder.LIGHT_ON;
+-    [-0.62, 0.62].forEach((z, si) => {
+-      for (let i = 0; i < 6; i++) {
+-        const mat = new THREE.MeshBasicMaterial({ color: LIGHT_ON });
+-        const m = new THREE.Mesh(new THREE.BoxGeometry(2.84, 0.03, 0.2), mat);
+-        m.position.set(-7.25 + i * 2.9, 2.395, z);
+-        this.carGroup.add(m);
+-
+-        const ls: LightSegObject = { m, mat, tid: `light:${si * 6 + i}` };
+-        this.lightSegs.push(ls);
+-        this.registerTarget(m, ls.tid, 'a ceiling light');
+-      }
+-    });
+-
+-    // Walls, windows, sliding doors, and poles
+-    [-1, 1].forEach((s) => {
+-      const z = s * 1.53;
+-      // Lower wall kickboard
+-      const lowWall = new THREE.Mesh(new THREE.BoxGeometry(18, 0.9, 0.06), mLow);
+-      lowWall.position.set(0, 0.45, z);
+-      this.carGroup.add(lowWall);
+-
+-      // Upper wall with ad frieze
+-      const upWall = new THREE.Mesh(new THREE.BoxGeometry(18, 0.68, 0.06), mWall);
+-      upWall.position.set(0, 2.06, z);
+-      this.carGroup.add(upWall);
+-
+-      // Window vertical mullions
+-      for (let i = 0; i <= 9; i++) {
+-        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.08), mWall);
+-        mullion.position.set(-8.55 + i * 1.9, 1.325, z);
+-        this.carGroup.add(mullion);
+-      }
+-
+-      // Tinted window glass
+-      const glass = new THREE.Mesh(
+-        new THREE.PlaneGeometry(18, 0.85),
+-        new THREE.MeshBasicMaterial({ color: 0x6e8e89, transparent: true, opacity: 0.08, depthWrite: false })
+-      );
+-      glass.position.set(0, 1.325, z - s * 0.01);
+-      if (s > 0) glass.rotation.y = Math.PI;
+-      this.carGroup.add(glass);
+-
+-      // Sliding doors at x = -4.5 and +4.5
+-      [-4.5, 4.5].forEach((x) => {
+-        if (s < 0) {
+-          // Far side: actual animated opening leaves
+-          [-1, 1].forEach((side) => {
+-            const g = new THREE.Group();
+-            g.position.set(x + side * 0.335, 1.0, z + 0.045);
+-            this.carGroup.add(g);
+-
+-            const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.66, 2.0, 0.05), mDoor);
+-            const win = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.62, 0.056), mDark);
+-            win.position.set(0, 0.36, 0);
+-            const rubber = new THREE.Mesh(new THREE.BoxGeometry(0.02, 2.0, 0.054), new THREE.MeshLambertMaterial({ color: 0x333333 }));
+-            rubber.position.set(-side * 0.32, 0, 0);
+-            g.add(leaf, win, rubber);
+-
+-            this.farLeaves.push({ g, x0: x + side * 0.335, side });
+-          });
+-
+-          // Door top header housing
+-          const header = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.06, 0.08), new THREE.MeshLambertMaterial({ color: 0x50544f }));
+-          header.position.set(x, 2.02, z + 0.03);
+-          this.carGroup.add(header);
+-        } else {
+-          // Near side doors
+-          const staticDoor = new THREE.Mesh(new THREE.BoxGeometry(1.34, 2.0, 0.05), mDoor);
+-          staticDoor.position.set(x, 1.0, z - 0.045);
+-          [-0.3, 0.3].forEach((dx) => {
+-            const w = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.62, 0.056), mDark);
+-            w.position.set(x + dx, 1.36, z - 0.052);
+-            this.carGroup.add(w);
+-          });
+-          this.carGroup.add(staticDoor);
+-        }
+-      });
+-
+-      // Scooped molded subway benches
+-      [[-8.85, -5.25], [-3.75, 3.75], [5.25, 8.85]].forEach(([a, b], bIdx) => {
+-        const L = b - a;
+-        const cx = (a + b) / 2;
+-        const seatMat = bIdx % 2 === 0 ? mSeatOrange : mSeatYellow;
+-
+-        // Seat base cushion
+-        const baseCushion = new THREE.Mesh(new THREE.BoxGeometry(L, 0.09, 0.46), seatMat);
+-        baseCushion.position.set(cx, 0.455, s * 1.25);
+-
+-        // Seat backrest
+-        const backrest = new THREE.Mesh(new THREE.BoxGeometry(L, 0.5, 0.07), seatMat);
+-        backrest.position.set(cx, 0.76, s * 1.47);
+-
+-        // Underseat heater / riser box
+-        const under = new THREE.Mesh(new THREE.BoxGeometry(L, 0.41, 0.36), mBase);
+-        under.position.set(cx, 0.205, s * 1.3);
+-
+-        this.carGroup.add(baseCushion, backrest, under);
+-      });
+-
+-      // Horizontal overhead grab bar
+-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 17.6, 12), mSteel);
+-      bar.rotation.z = Math.PI / 2;
+-      bar.position.set(0, 2.02, s * 0.98);
+-      this.carGroup.add(bar);
+-
+-      // Vertical stanchion poles
+-      [-5.3, -3.7, 3.7, 5.3].forEach((x) => {
+-        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.42, 12), mSteel);
+-        pole.position.set(x, 1.21, s * 0.98);
+-        this.carGroup.add(pole);
+-      });
+-    });
+-
+-    // End car bulkheads with open inter-car gangway doorways
+-    [-9, 9].forEach((x, endIdx) => {
+-      // Left bulkhead wall panel
+-      const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.46, 1.05), mWall);
+-      wallLeft.position.set(x, 1.2, -0.98);
+-
+-      // Right bulkhead wall panel
+-      const wallRight = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.46, 1.05), mWall);
+-      wallRight.position.set(x, 1.2, 0.98);
+-
+-      // Top doorway header lintel
+-      const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.96), mWall);
+-      lintel.position.set(x, 2.22, 0);
+-
+-      this.carGroup.add(wallLeft, wallRight, lintel);
+-
+-      // Gangway door frame
+-      const frameMat = new THREE.MeshStandardMaterial({ color: 0x3a3c3a, metalness: 0.6, roughness: 0.4 });
++    // Gangway doors in Astra's bulkhead doorways (front x=-11.88, rear +11.88),
++    // built the same way as the old bulkhead doors, skinned in Astra's brushed steel.
++    const frameMat = new THREE.MeshStandardMaterial({ color: 0x3a3c3a, metalness: 0.6, roughness: 0.4 });
++    const steelMat = new THREE.MeshStandardMaterial({ color: 0xdcdede, metalness: 0.85, roughness: 0.22 });
++    [-11.88, 11.88].forEach((x, endIdx) => {
+       const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 0.94), frameMat);
+       doorFrame.position.set(x, 1.025, 0);
+       this.carGroup.add(doorFrame);
+ 
+-      // Interactive swinging gangway door
+       const doorPivot = new THREE.Group();
+       doorPivot.position.set(x, 0, -0.44);
+       this.carGroup.add(doorPivot);
+ 
+-      const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.0, 0.88), mDoor);
++      const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.0, 0.88), brushedMaterial('#c3c4b9', 0.67));
+       doorMesh.position.set(0, 1.0, 0.44);
+ 
+       // Wire-reinforced transit safety window
+@@ -467,7 +352,7 @@ export class SubwayCarBuilder {
+       doorWin.position.set(0, 1.28, 0.44);
+ 
+       // Heavy transit pull handle
+-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.36, 8), mSteel);
++      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.36, 8), steelMat);
+       handle.position.set(0.04, 1.0, 0.78);
+ 
+       doorPivot.add(doorMesh, doorWin, handle);
+@@ -483,13 +368,14 @@ export class SubwayCarBuilder {
+       }
+     });
+ 
+-    // Windows hit detection panes and decal anomalies
++    // Window hit panes + anomaly decals on the platform-side windows (Astra's
++    // far window centres). tutorial.ts plants its teaching sticker on panes[3].
+     const decalSticker = this.textureGen.createDecalTexture('sticker');
+     const decalStain = this.textureGen.createDecalTexture('stain');
+ 
+-    this.panes = [-7.6, -1.9, 0, 1.9, 7.6].map((x, i) => {
+-      const hit = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.8), new THREE.MeshBasicMaterial({ visible: false }));
+-      hit.position.set(x, 1.325, -1.47);
++    this.panes = [-6.635, -1.02, 1.02, 4.665, 6.635].map((x, i) => {
++      const hit = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 0.83), new THREE.MeshBasicMaterial({ visible: false }));
++      hit.position.set(x, 1.397, -1.56);
+       this.carGroup.add(hit);
+ 
+       const tid = `win:${i}`;
+@@ -507,7 +393,7 @@ export class SubwayCarBuilder {
+           polygonOffsetUnits: -2,
+         })
+       );
+-      decal.position.set(x + (Math.random() - 0.5) * 0.8, 1.25 + Math.random() * 0.3, -1.505);
++      decal.position.set(x + (Math.random() - 0.5) * 0.8, 1.32 + Math.random() * 0.25, -1.581);
+       // Each pane's decal sits a little differently, so repeats don't look stamped.
+       const vary = seededRandom(tid);
+       decal.rotation.z = (vary() - 0.5) * 0.6;
+@@ -527,8 +413,9 @@ export class SubwayCarBuilder {
+   }
+ 
+   private buildAds() {
+-    // Across ads (far wall, upper panel)
+-    const acrossXs = [-7, -2.6, 0, 2.6, 7];
++    // Across ads (far wall, upper panel) — on Astra's frieze band, at span
++    // centres clear of its door-top LED housings (doorways at x=±2.85, ±8.45).
++    const acrossXs = [-10.5, -4.9, 0, 4.9, 10.5];
+     this.acrossAds = ACROSS_ADS.map((def, i) => {
+       const canvas = hiDpiCanvas(640, 200);
+       this.textureGen.drawAdOnCanvas(canvas, def, def.h);
+@@ -538,12 +425,12 @@ export class SubwayCarBuilder {
+         new THREE.PlaneGeometry(1.3, 0.406),
+         new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+       );
+-      mesh.position.set(acrossXs[i], 2.07, -1.47);
++      mesh.position.set(acrossXs[i], 2.07, -1.5);
+       this.carGroup.add(mesh);
+ 
+       // Ad frame
+       const frame = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.46, 0.012), new THREE.MeshLambertMaterial({ color: 0x363936 }));
+-      frame.position.set(acrossXs[i], 2.07, -1.488);
++      frame.position.set(acrossXs[i], 2.07, -1.518);
+       this.carGroup.add(frame);
+ 
+       const ad: AdObject = { def, canvas, tex, mesh, tid: 'ad:' + def.h };
+@@ -552,7 +439,7 @@ export class SubwayCarBuilder {
+     });
+ 
+     // Near ads (wall behind player)
+-    const nearXs = [-7, -2.6, 2.6, 7];
++    const nearXs = [-10.5, -4.9, 4.9, 10.5];
+     this.nearAds = NEAR_ADS.map((def, i) => {
+       const canvas = hiDpiCanvas(640, 200);
+       this.textureGen.drawAdOnCanvas(canvas, def, def.h);
+@@ -562,12 +449,12 @@ export class SubwayCarBuilder {
+         new THREE.PlaneGeometry(1.3, 0.406),
+         new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+       );
+-      mesh.position.set(nearXs[i], 2.07, 1.47);
++      mesh.position.set(nearXs[i], 2.07, 1.5);
+       mesh.rotation.y = Math.PI;
+       this.carGroup.add(mesh);
+ 
+       const frame = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.46, 0.012), new THREE.MeshLambertMaterial({ color: 0x363936 }));
+-      frame.position.set(nearXs[i], 2.07, 1.488);
++      frame.position.set(nearXs[i], 2.07, 1.518);
+       this.carGroup.add(frame);
+ 
+       const ad: AdObject = { def, canvas, tex, mesh, tid: 'ad:' + def.h };
+@@ -577,7 +464,8 @@ export class SubwayCarBuilder {
+   }
+ 
+   private buildRouteMaps() {
+-    [-4.5, 4.5].forEach((x, i) => {
++    // Flanking the centre ad, clear of the door-top LED housings.
++    [-1.45, 1.45].forEach((x, i) => {
+       const canvas = hiDpiCanvas(640, 160);
+       this.textureGen.drawRouteMap(canvas, 'normal');
+       const tex = this.textureGen.textTexture(canvas);
+@@ -586,7 +474,7 @@ export class SubwayCarBuilder {
+         new THREE.PlaneGeometry(1.22, 0.31),
+         new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+       );
+-      mesh.position.set(x, 2.12, -1.475);
++      mesh.position.set(x, 2.12, -1.505);
+       this.carGroup.add(mesh);
+ 
+       const mapObj: RouteMapObject = { canvas, tex, mesh, tid: 'map:' + i };
+@@ -635,10 +523,10 @@ export class SubwayCarBuilder {
+     // Strangers
+     // s1: The man across the aisle
+     const s1 = this.charBuilder.createPerson({
+-      tid: 's1',
++      tid: 's1', // x moved 2.35 -> 4.4: the old spot is an Astra doorway
+       label: 'the man across the aisle',
+       archetype: 'mta',
+-      x: 2.35,
++      x: 4.4,
+       z: -1.3,
+       hp: 0.35,
+       skin: 0x8a5a3c,
+@@ -651,7 +539,7 @@ export class SubwayCarBuilder {
+       tid: 's2',
+       label: 'the woman on your bench',
+       archetype: 'coat',
+-      x: -2.6,
++      x: -1.5, // was -2.6: that spot is an Astra doorway on the near side too
+       z: 1.3,
+       ry: Math.PI,
+       hp: 0.25,
+@@ -705,7 +593,8 @@ export class SubwayCarBuilder {
+       this.charBuilder.createPerson({ tid: 'c2', label: 'a passenger at the end', archetype: 'texter', x: -6.6, z: -1.3, hp: 0.4, skin: 0xe2c4a8, shirt: 0x3d5f8a, pants: 0x2e2e3a, hair: 0x6a4a2a }),
+       this.charBuilder.createPerson({ tid: 'c3', label: 'a passenger behind you', archetype: 'overcoat', x: 6.0, z: 1.3, ry: Math.PI, hp: 0.3, skin: 0x7a4e34, shirt: 0xc7a64a, pants: 0x2a2a2a, hair: 0x0e0e0e }),
+       this.charBuilder.createPerson({ tid: 'c4', label: 'a passenger by the door', archetype: 'office', x: -3.2, z: -0.25, ry: Math.PI / 2, standing: true, skin: 0xc99a7a, shirt: 0x4d4d4d, pants: 0x3c3326, hair: 0x2a1a10 }),
+-      this.charBuilder.createPerson({ tid: 'c5', label: 'a passenger across', x: 3.15, z: -1.3, hp: 0.5, skin: 0xb07a58, shirt: 0x7a7a3a, pants: 0x262626, hair: 0x1a1a1a }),
++      // c5 x was 3.15 — that spot is an Astra doorway now
++      this.charBuilder.createPerson({ tid: 'c5', label: 'a passenger across', x: 5.6, z: -1.3, hp: 0.5, skin: 0xb07a58, shirt: 0x7a7a3a, pants: 0x262626, hair: 0x1a1a1a }),
+     ];
+     this.crowd.forEach((c) => {
+       c.g.visible = false;
+@@ -860,6 +749,12 @@ export class SubwayCarBuilder {
+    * Builds Car A (Lead car at x = -19.5) and Car C (Rear car at x = +19.5)
+    */
+   private buildAdjacentCars() {
++    // Astra's Car B is 23.8 m long (bulkheads at x=±11.88) vs the old 18 m, so
++    // Cars A and C shift 2.9 m outward; the inter-car gap stays 1.5 m. Their
++    // children use absolute coordinates, so the group offset moves everything
++    // (shell, lights, passengers) together.
++    this.carAGroup.position.x = -2.9;
++    this.carCGroup.position.x = 2.9;
+     const mWall = new THREE.MeshLambertMaterial({ color: 0xc9ccc4 });
+     const mLow = new THREE.MeshLambertMaterial({ color: 0x9fa49e });
+     const mSeatOrange = new THREE.MeshLambertMaterial({ color: 0xd8782e });
+@@ -1077,51 +972,51 @@ export class SubwayCarBuilder {
+     const mBellows = new THREE.MeshLambertMaterial({ color: 0x161819 });
+     const mChain = new THREE.MeshStandardMaterial({ color: 0x999a9c, metalness: 0.85, roughness: 0.3 });
+ 
+-    // Gangway 1 (between Car A rear x = -10.5 and Car B front x = -9.0)
++    // Gangway 1 (between Car A rear x = -13.4 and Car B front x = -11.88)
+     // Floor treadplate
+     const plate1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.04, 1.02), mTreadplate);
+-    plate1.position.set(-9.75, -0.02, 0);
++    plate1.position.set(-12.65, -0.02, 0);
+     const roof1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 1.08), mBellows);
+-    roof1.position.set(-9.75, 2.22, 0);
++    roof1.position.set(-12.65, 2.22, 0);
+     this.gangwayGroup.add(plate1, roof1);
+ 
+     // Accordion pleated bellows walls on left and right
+     [-0.54, 0.54].forEach((z) => {
+       for (let i = 0; i < 7; i++) {
+         const pleat = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.05), mBellows);
+-        pleat.position.set(-10.35 + i * 0.2, 1.1, z);
++        pleat.position.set(-13.25 + i * 0.2, 1.1, z);
+         this.gangwayGroup.add(pleat);
+       }
+       // Safety handrails/chains
+       const chainTop = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.48, 8), mChain);
+       chainTop.rotation.z = Math.PI / 2;
+-      chainTop.position.set(-9.75, 1.0, z * 0.9);
++      chainTop.position.set(-12.65, 1.0, z * 0.9);
+       const chainBot = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.48, 8), mChain);
+       chainBot.rotation.z = Math.PI / 2;
+-      chainBot.position.set(-9.75, 0.55, z * 0.9);
++      chainBot.position.set(-12.65, 0.55, z * 0.9);
+       this.gangwayGroup.add(chainTop, chainBot);
+     });
+ 
+-    // Gangway 2 (between Car B rear x = +9.0 and Car C front x = +10.5)
++    // Gangway 2 (between Car B rear x = +11.88 and Car C front x = +13.4)
+     // Floor treadplate
+     const plate2 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.04, 1.02), mTreadplate);
+-    plate2.position.set(9.75, -0.02, 0);
++    plate2.position.set(12.65, -0.02, 0);
+     const roof2 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 1.08), mBellows);
+-    roof2.position.set(9.75, 2.22, 0);
++    roof2.position.set(12.65, 2.22, 0);
+     this.gangwayGroup.add(plate2, roof2);
+ 
+     [-0.54, 0.54].forEach((z) => {
+       for (let i = 0; i < 7; i++) {
+         const pleat = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.05), mBellows);
+-        pleat.position.set(9.15 + i * 0.2, 1.1, z);
++        pleat.position.set(12.05 + i * 0.2, 1.1, z);
+         this.gangwayGroup.add(pleat);
+       }
+       const chainTop = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.48, 8), mChain);
+       chainTop.rotation.z = Math.PI / 2;
+-      chainTop.position.set(9.75, 1.0, z * 0.9);
++      chainTop.position.set(12.65, 1.0, z * 0.9);
+       const chainBot = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.48, 8), mChain);
+       chainBot.rotation.z = Math.PI / 2;
+-      chainBot.position.set(9.75, 0.55, z * 0.9);
++      chainBot.position.set(12.65, 0.55, z * 0.9);
+       this.gangwayGroup.add(chainTop, chainBot);
+     });
+   }

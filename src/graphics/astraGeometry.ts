@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { createSingleSeatShell } from './seatBench';
 
 const cube = new THREE.BoxGeometry();
 const panel = new THREE.PlaneGeometry();
@@ -125,40 +126,9 @@ export function standard(color: THREE.ColorRepresentation, metalness = 0, roughn
   });
 }
 
-/** Scooped fiberglass seat shell from Astra's seatShell(), simplified for software WebGL. */
-export function seatShell() {
-  const contours = [
-    [0.08, 1.01], [0.105, 1.025], [0.133, 0.99], [0.137, 0.856], [0.157, 0.692],
-    [0.202, 0.569], [0.302, 0.487], [0.432, 0.47], [0.498, 0.476], [0.548, 0.482],
-    [0.572, 0.463], [0.574, 0.431], [0.556, 0.409], [0.399, 0.4], [0.11, 0.525], [0.054, 0.975], [0.08, 1.01],
-  ];
-  const n = 8;
-  const p: number[] = [];
-  const idx: number[] = [];
-  const uv: number[] = [];
-  for (let j = 0; j < contours.length; j++) {
-    const [d, h] = contours[j];
-    for (let i = 0; i <= n; i++) {
-      const v = (i / n) * 2 - 1;
-      const lip = Math.pow(Math.abs(v), 2.4);
-      const sideHeight = lip * (j < 9 ? 0.041 : 0.023);
-      p.push(d + lip * (j < 5 ? 0.075 : 0.014), h + sideHeight, 0.231 * v);
-      uv.push(i / n, j / (contours.length - 1));
-    }
-    if (j > 0) {
-      for (let i = 0; i < n; i++) {
-        const a = (j - 1) * (n + 1) + i;
-        const b = a + n + 1;
-        idx.push(a, a + 1, b, a + 1, b + 1, b);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
+/** Solid watertight NYC R160 sculpted fiberglass seat shell. */
+export function seatShell(n = 10) {
+  return createSingleSeatShell(n);
 }
 
 /** Sheet-metal trim and a radiused rubber gasket around a window. */

@@ -28,6 +28,9 @@ test.describe('Looking around', () => {
   test('the False Stop Trial keeps its limit (its stage is built to be seen from the front)', async ({ page, game }) => {
     await game(`ride(3); G.Q = []; G.startTrial(); advance(5.1); G.ty = 0;`);
     expect(await game(`return G.phase;`)).toBe('trial');
+    // The trial opens with a cutscene, and look is frozen while it plays;
+    // the limit is checked once the scene ends and the first round starts.
+    await game(`advance(5.5);`);
     expect(await game(`${DRAG(-1300)} return G.ty;`)).toBeCloseTo(1.2, 5);
     await page.keyboard.down('ArrowRight');
     await game(`await waitGT(1.5);`);
