@@ -32,6 +32,7 @@ import {
 } from '../constants';
 import { recordRide, PsychLogResult, entryState } from './psychLog';
 import { audioEngine } from '../audio/audioEngine';
+import { EarlyArrivalCue } from './earlyArrivalCue';
 import { DOOR_SLIDE } from '../graphics/astraCar';
 import { SubwayCarBuilder } from '../graphics/subwayCarBuilder';
 import { TrialBuilder } from '../graphics/trialBuilder';
@@ -538,7 +539,10 @@ export class GameEngine {
     return engineVitals.getSanityScore(this);
   }
 
+  private earlyArrivalCue = new EarlyArrivalCue();
+
   public newGame() {
+    this.earlyArrivalCue.reset();
     this.Q = [];
     this.GT = 0;
     this.phase = 'intro';
@@ -1237,7 +1241,9 @@ export class GameEngine {
       this.sched(0.9, () => this.setPA(`This is ${routeManager.getStopName(seg.stop)}.`, 3.0));
     }
 
-    this.sched(0.35, () => audioEngine.chime());
+    this.sched(0.35, () => this.earlyArrivalCue.play(
+      routeManager.routeId, seg.stop, (altered) => audioEngine.chime(altered),
+    ));
     const openAt = 0.35 + (tick === 'doors' ? 1.15 : 1.95);
 
     if (seg.bait) {
