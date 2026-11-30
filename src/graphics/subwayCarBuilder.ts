@@ -433,7 +433,7 @@ export class SubwayCarBuilder {
   private buildAds() {
     // Across ads (far wall, upper panel)
     // On the seat spans, clear of the four door bays. Three of these stay inside NEAR_X of the seat.
-    const acrossXs = [-6.6, -4.8, 0, 1.4, 5.6];
+    const acrossXs = [-6.6, -1.4, 0, 1.4, 5.6];
     this.acrossAds = ACROSS_ADS.map((def, i) => {
       const canvas = hiDpiCanvas(640, 200);
       this.textureGen.drawAdOnCanvas(canvas, def, def.h);
@@ -482,8 +482,8 @@ export class SubwayCarBuilder {
   }
 
   private buildRouteMaps() {
-    // End spans, above the short benches, clear of the door bays at ±8.45.
-    [-10.4, 10.4].forEach((x, i) => {
+    // Above the inner ends of the side benches, clear of the door bays and ads.
+    [-4.25, 4.25].forEach((x, i) => {
       const canvas = hiDpiCanvas(640, 160);
       this.textureGen.drawRouteMap(canvas, 'normal');
       const tex = this.textureGen.textTexture(canvas);
