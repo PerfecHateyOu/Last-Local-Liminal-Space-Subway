@@ -37,7 +37,12 @@ test.describe('flags and restart', () => {
   });
 
   test('Ride Again after the report restores full volume', async ({ page, game }) => {
-    const end = await game(`G.endGame(); await sleep(3000); return A.masterGain.gain.value;`);
+    // The report fade is an exponential ramp on the AudioContext clock, which runs
+    // slower than wall clock under software rendering, so wait for the ramp to
+    // settle instead of assuming a fixed wall-clock sleep covers it.
+    const end = await game(`G.endGame(); let v = A.masterGain.gain.value;
+      for (let i = 0; i < 20 && v > 0.25; i++) { await sleep(500); v = A.masterGain.gain.value; }
+      return v;`);
     expect(end).toBeLessThanOrEqual(0.25);
     await page.locator('text=/Ride Again/i').click();
     const again = await game(`await sleep(1800); return { master: A.masterGain.gain.value, bed: A.bedGain.gain.value };`);
