@@ -303,6 +303,11 @@ export interface BenchPartsBuilder {
   pipe(points: [number, number, number][], r: number, mat: THREE.Material, target?: string, closed?: boolean): THREE.Mesh;
 }
 
+export interface BenchSeat {
+  center: THREE.Vector3;
+  halfWidth: number;
+}
+
 export interface R160BenchBayOptions {
   side: number;
   start: number;
@@ -315,6 +320,7 @@ export interface R160BenchBayOptions {
   dark: THREE.Material;
   rubber: THREE.Material;
   stepsPerSeat?: number;
+  seats?: BenchSeat[];
 }
 
 /**
@@ -331,6 +337,13 @@ export function addR160BenchBay(parts: BenchPartsBuilder, opts: R160BenchBayOpti
   const len = end - start;
   const benchLen = Math.max(0.5, len - 0.14);
   const seatCount = Math.max(2, Math.round(benchLen / 0.49));
+  const slotWidth = benchLen / seatCount;
+  for (let i = 0; i < seatCount; i++) {
+    opts.seats?.push({
+      center: new THREE.Vector3(side * 1.19, 0, z - benchLen * 0.5 + slotWidth * (i + 0.5)),
+      halfWidth: slotWidth * 0.5,
+    });
+  }
 
   // 1. Continuous sculpted fiberglass bench with original 8-seat color rhythm
   const benchGeo = buildBenchGeometry(benchLen, seatCount, stepsPerSeat, bayIndex);

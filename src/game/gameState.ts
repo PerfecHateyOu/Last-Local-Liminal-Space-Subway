@@ -32,6 +32,7 @@ import {
 } from '../constants';
 import { recordRide, PsychLogResult, entryState } from './psychLog';
 import { audioEngine } from '../audio/audioEngine';
+import type { BenchSeat } from '../graphics/seatBench';
 import { EarlyArrivalCue } from './earlyArrivalCue';
 import { DOOR_SLIDE } from '../graphics/astraCar';
 import { SubwayCarBuilder } from '../graphics/subwayCarBuilder';
@@ -270,6 +271,7 @@ export class GameEngine {
 
   /** Nightmare mode (see NIGHTMARE in constants.ts). Chosen on the start screen; kept across rides. */
   public nightmare = false;
+  public freePlay = false;
   /**
    * The chapter the ride starts from (the start screen's "Start from"). Chapter I is a full ride;
    * II and III are practice runs that save nothing (see practice.ts). Kept across rides.
@@ -317,6 +319,15 @@ export class GameEngine {
   private dirVec = new THREE.Vector3();
   private tmpVec1 = new THREE.Vector3();
   private tmpVec2 = new THREE.Vector3();
+  private seatInView: BenchSeat | null = null;
+  private standingEyeHeight: number | null = null;
+
+  public get seatAction(): 'Sit down' | 'Stand up' | null {
+    if (this.paused || this.handsBusy || this.tutorial || polaroidManager.isViewfinderOpen) return null;
+    if (this.phase !== 'ride' && this.phase !== 'stop') return null;
+    return this.standingEyeHeight !== null ? 'Stand up' : this.seatInView ? 'Sit down' : null;
+  }
+
   public eyePos = new THREE.Vector3(0, 1.18, 0.4);
   // Public so engineTrial can place the camera during a trial (visibility only; no behavior change).
   public trialEyePos = new THREE.Vector3(0, 1.6, 2.2);
@@ -390,8 +401,8 @@ export class GameEngine {
       this.carBuilder.setLedSign(ledSignText(line, routeManager.getStopName(this.seg.stop), 'next'));
     } else if (this.phase === 'stop' && this.seg) {
       this.carBuilder.setLedSign(ledSignText(line, routeManager.getStopName(this.seg.stop), 'at'));
-    } else if (this.phase === 'intro') {
-      const from = CHAPTER_START_SEGMENT[this.startChapter] ?? 0;
+    } else if (this.phase === 'intro' || (this.freePlay && this.phase === 'stop' && !this.seg)) {
+      const from = this.freePlay ? 0 : CHAPTER_START_SEGMENT[this.startChapter] ?? 0;
       const boardStop = from > 0 ? SEGS[from - 1].stop : 1;
       this.carBuilder.setLedSign(ledSignText(line, routeManager.getStopName(boardStop), 'at'));
     }
@@ -574,6 +585,8 @@ export class GameEngine {
     this.flagTid = null;
     this.flagLock = false;
     this.notedT = -9;
+    this.seatInView = null;
+    this.standingEyeHeight = null;
     this.eyePos.set(0, 1.18, 0.4);
     this.currentCarIndex = 1;
     this.moveFwd = 0;
@@ -684,6 +697,7 @@ export class GameEngine {
     cb.panes.forEach((p) => (p.decal.visible = false));
 
     cb.parents.forEach((p) => {
+      p.g.visible = !this.freePlay;
       p.mode = 'phone';
       p.until = 2 + Math.random() * 3;
       p.holdUntil = 0;
@@ -742,10 +756,10 @@ export class GameEngine {
     this.doorTarget = 1;
 
     // Practice run: start at the chapter's first stretch, from the station before it.
-    const from = CHAPTER_START_SEGMENT[this.startChapter] ?? 0;
-    practice.on = from > 0;
+    const from = this.freePlay ? 0 : CHAPTER_START_SEGMENT[this.startChapter] ?? 0;
+    practice.on = this.freePlay || from > 0;
     practice.debugRun = this.debug || settings.get().debugOverlay;
-    practice.chapter = practice.on ? this.startChapter : 1;
+    practice.chapter = from > 0 ? this.startChapter : 1;
     if (from > 0) {
       this.carBuilder.stA.setName(routeManager.getStopName(SEGS[from - 1].stop));
       this.carBuilder.stB.setName(routeManager.getStopName(SEGS[from].stop));
@@ -767,6 +781,13 @@ export class GameEngine {
     this.maskLast = null;
 
     // The practice stretch: the train waits at the platform with the doors open; nothing counts.
+    if (this.freePlay) {
+      this.phase = 'stop';
+      this.sched(4, () => this.departNext());
+      this.notifyUI();
+      return;
+    }
+
     if (opts.tutorial) {
       practice.on = true;
       this.tutorial = new Tutorial(this);
@@ -791,6 +812,8 @@ export class GameEngine {
   }
 
   public startCutscene(id: CutsceneId, onEnd?: () => void) {
+    this.standUp();
+    this.seatInView = null;
     evp.lower();
     polaroidManager.setViewfinder(false);
     this.flagHeld = false;
@@ -886,7 +909,8 @@ export class GameEngine {
     }
 
     this.segIdx = idx;
-    this.seg = SEGS[idx];
+    const { stop, crowd, final, cruise } = SEGS[idx];
+    this.seg = this.freePlay ? { stop, crowd, final, cruise, anoms: 0 } : SEGS[idx];
     const seg = this.seg;
     this.phase = 'ride';
     this.ts = 0;
@@ -902,7 +926,7 @@ export class GameEngine {
 
     // Chapter progression and analog rollsign trigger
     const targetChapter = chapterForStop(seg.stop);
-    if (targetChapter.index !== this.lastShownChapterIndex) {
+    if (!this.freePlay && targetChapter.index !== this.lastShownChapterIndex) {
       this.lastShownChapterIndex = targetChapter.index;
       this.sched(0.6, () => this.triggerChapterRollsign(targetChapter));
     }
@@ -933,7 +957,7 @@ export class GameEngine {
     cb.stB.setOpenAir(onG && seg.stop === 12 && !seg.b); // arriving at 21 St
 
     cb.crowd.forEach((c) => (c.g.visible = !!seg.crowd));
-    if (!evp.hasRecorder && (seg.stop > 6 || (seg.stop === 6 && seg.b))) {
+    if (!this.freePlay && !evp.hasRecorder && (seg.stop > 6 || (seg.stop === 6 && seg.b))) {
       this.sched(6.0, () => this.giveRecorder('train'));
     }
     this.planAnomalies(seg);
@@ -1018,7 +1042,7 @@ export class GameEngine {
     // Braking starts at TA + cruise.
     const earliest = TA + 3;
     const latest = TA + cruise - GameEngine.TUBE_FLICKER_CLEAR - GameEngine.TUBE_FLICKER_S;
-    if (!settings.effectsReduced() && latest > earliest && Math.random() < GameEngine.TUBE_FLICKER_CHANCE) {
+    if (!this.freePlay && !settings.effectsReduced() && latest > earliest && Math.random() < GameEngine.TUBE_FLICKER_CHANCE) {
       this.tubeFlickerAt = earliest + Math.random() * (latest - earliest);
     }
     // Whether the conductor speaks doesn't depend on the stretch (no chat/no-chat tell for Stops
@@ -1219,6 +1243,15 @@ export class GameEngine {
     const seg = this.seg!;
     this.phase = 'stop';
     this.updateLedSign();
+    if (this.freePlay) {
+      this.sched(0.35, () => audioEngine.chime());
+      this.sched(0.9, () => this.setPA(`This is ${routeManager.getStopName(seg.stop)}.`, 3));
+      this.sched(2.3, () => { this.doorTarget = 1; });
+      this.sched(10, () => seg.final ? this.endGame() : this.departNext());
+      this.notifyUI();
+      return;
+    }
+
     const rec = this.scoreSegment();
 
     if (seg.final) {
@@ -1346,7 +1379,9 @@ export class GameEngine {
     this.sched(1.4, () => {
       this.doorTarget = 0;
     });
-    this.sched(2.6, () => this.startSegment(this.segIdx + 1));
+    let next = this.segIdx + 1;
+    if (this.freePlay && SEGS[next]?.b) next++;
+    this.sched(2.6, () => this.startSegment(next));
   }
 
   private executeSafeHaven() {
@@ -1566,8 +1601,8 @@ export class GameEngine {
       approach: this.phase === 'ride' && !!seg && this.ts > L - 7,
       announcing: !!this.paText && this.GT < this.paUntil,
       listening: evp.raised || !!this.tapePlaying,
-      hush: !!seg && ((seg.restraint && !this.restraintDone) || (!!seg.final && this.ts > 0.35 * L)),
-      minor: this.restraintDone && !!seg && seg.stop >= 11,
+      hush: !this.freePlay && !!seg && ((seg.restraint && !this.restraintDone) || (!!seg.final && this.ts > 0.35 * L)),
+      minor: !this.freePlay && this.restraintDone && !!seg && seg.stop >= 11,
     });
   }
 
@@ -1686,6 +1721,11 @@ export class GameEngine {
     this.flagHeld = false;
     audioEngine.setMasterLevel(0.2, 0.8);
     audioEngine.setBedLevel(0.0001, 0.7);
+
+    if (this.freePlay) {
+      this.notifyUI();
+      return;
+    }
 
     this.sampleSanity();
     this.resolvedEnding = resolveEnding(endingSummary(this));
@@ -2101,7 +2141,8 @@ export class GameEngine {
       }
       const vF = this.walkVelFwd;
       const vR = this.walkVelRight;
-      if (vF !== 0 || vR !== 0) {
+      if ((vF !== 0 || vR !== 0) && (this.standingEyeHeight === null || !this.handsBusy)) {
+        this.standUp();
         const cosY = Math.cos(this.yaw);
         const sinY = Math.sin(this.yaw);
         const fwdX = -sinY;
@@ -2215,6 +2256,12 @@ export class GameEngine {
     const hits = this.raycaster.intersectObjects(activeTargets, false);
     const hit = hits[0];
     const tid = hit && hit.distance < 14 ? (hit.object.userData.tid as string) : null;
+    const previousSeat = this.seatInView;
+    const seatBlocker = this.freePlay
+      ? hits.find(({ object }) => object.userData.tid !== this.carBuilder.extraPerson.tid)
+      : hit;
+    this.seatInView = this.findSeatInView(seatBlocker?.distance ?? Infinity);
+    if (!!previousSeat !== !!this.seatInView) this.notifyUI();
 
     if (tid === this.gazeTid) {
       this.dwell += dt;
@@ -2329,7 +2376,7 @@ export class GameEngine {
       });
 
       // Flags
-      if (!this.restraint) this.updateFlag(dt);
+      if (!this.freePlay && !this.restraint) this.updateFlag(dt);
 
       // Mask check dispatch
       (seg._masks || []).forEach((m) => {
@@ -2404,8 +2451,10 @@ export class GameEngine {
         audioEngine.whisper(2.4, { tier: this.tier, distant: true });
       }
     }
-    if (this.phase === 'ride' && this.seg) this.updateIntercom(dt, this.seg);
-    if (this.phase === 'ride') this.updateGlitchDecoys(dt);
+    if (!this.freePlay && this.phase === 'ride' && this.seg) {
+      this.updateIntercom(dt, this.seg);
+      this.updateGlitchDecoys(dt);
+    }
     this.updateBulbs(dt);
     this.applyLighting();
     this.placeWorld(pos, speed, dt);
@@ -2446,6 +2495,7 @@ export class GameEngine {
   }
 
   private updateParents(dt: number, active: boolean) {
+    if (this.freePlay) return;
     this.carBuilder.parents.forEach((p) => {
       if (p.frozen) {
         p.facing = false;
@@ -2572,7 +2622,7 @@ export class GameEngine {
     });
 
     cb.trestle.update(this.GT, dt, pos, speed, this.trestleShow, (x) => !this.inTunnelAt(FORWARD_X * x, pos), settings.effectsReduced(), this.trestleOutside);
-    if (this.trestleOutside > 0.4 && !this.trestleBadgeChecked) {
+    if (!this.freePlay && this.trestleOutside > 0.4 && !this.trestleBadgeChecked) {
       this.trestleBadgeChecked = true; // once per ride, not every frame (it reads saved data)
       unlockAchievement('trestle_cross');
     }
@@ -2698,6 +2748,55 @@ export class GameEngine {
   public setMoveInput(fwd: number, right: number) {
     this.moveFwd = fwd;
     this.moveRight = right;
+  }
+
+  private findSeatInView(blockedAt: number): BenchSeat | null {
+    if (this.standingEyeHeight !== null || this.tutorial || this.handsBusy) return null;
+    if (this.phase !== 'ride' && this.phase !== 'stop') return null;
+    const { origin, direction } = this.raycaster.ray;
+    if (Math.abs(direction.z) < 0.1) return null;
+    const seat = this.carBuilder.seats[this.currentCarIndex].find(({ center, halfWidth }) => {
+      const distance = (center.z - origin.z) / direction.z;
+      if (distance <= 0 || distance > 1.7 || distance > blockedAt) return false;
+      const y = origin.y + distance * direction.y;
+      const x = origin.x + distance * direction.x;
+      return y >= 0.35 && y <= 1.02 && Math.abs(x - center.x) < halfWidth;
+    });
+    if (!seat) return null;
+
+    // Reserve scripted passenger seats even before they appear so a spawn never overlaps the player.
+    const cb = this.carBuilder;
+    const reserved = cb.getAllPassengers().some((p) => {
+      if (p.standing || (this.freePlay && (cb.parents.includes(p) || p === cb.extraPerson))) return false;
+      const pos = p.g.getWorldPosition(this.tmpVec1);
+      return Math.abs(pos.x - seat.center.x) < seat.halfWidth && Math.sign(pos.z) === Math.sign(seat.center.z);
+    });
+    return reserved ? null : seat;
+  }
+
+  private standUp() {
+    if (this.standingEyeHeight === null) return;
+    this.eyePos.y = this.standingEyeHeight;
+    this.eyePos.z = Math.sign(this.eyePos.z) * 0.58;
+    this.standingEyeHeight = null;
+    this.notifyUI();
+  }
+
+  public interactSeat(): boolean {
+    const action = this.seatAction;
+    if (!action) return false;
+    if (this.standingEyeHeight !== null) {
+      this.standUp();
+      return true;
+    }
+    const seat = this.seatInView;
+    if (!seat) return false;
+    this.standingEyeHeight = this.eyePos.y;
+    this.eyePos.set(seat.center.x, 1.08, seat.center.z);
+    this.seatInView = null;
+    this.moveFwd = this.moveRight = this.walkVelFwd = this.walkVelRight = 0;
+    this.notifyUI();
+    return true;
   }
 
   public interactGangwayDoor(): boolean {

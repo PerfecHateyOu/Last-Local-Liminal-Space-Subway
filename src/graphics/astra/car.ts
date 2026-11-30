@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { Parts, standard, windowGasket } from './geometry';
 import { adPoster, brushedMaterial, floorMaterial, glassMaterial, label, ledSign, releaseMaterial, routeMap } from './materials';
 import { DOOR_SLIDE_LOCAL, HEIGHT_SCALE, WIDTH_SCALE } from './fit';
-import { addR160BenchBay, createSeatMaterial } from '../seatBench';
+import { addR160BenchBay, createSeatMaterial, type BenchSeat } from '../seatBench';
 
 /** Same warm white as SubwayCarBuilder.LIGHT_ON. One material per lens so a cold-light anomaly can recolor just that tube. */
 const LENS_COLOR = 0xfff4de;
@@ -20,6 +20,7 @@ const lightWidth = 0.24;
 
 export interface AstraCar {
   group: THREE.Group;
+  seats: BenchSeat[];
   lenses: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>;
   setDoors: (doorFraction: number) => void;
   dispose: () => void;
@@ -58,6 +59,7 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
   const sideGlass = glassMaterial();
   const floor = parts.face(0, -0.002, 0, 3.32, carLength, 0, floorMaterial());
   floor.rotation.x = -Math.PI / 2;
+  const seats: BenchSeat[] = [];
   const benchGeos: THREE.BufferGeometry[] = [];
   parts.box(0, 2.68, 0, 3.28, 0.15, carLength, ceiling);
   for (const s of [-1, 1]) {
@@ -100,10 +102,10 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
   }
   root.add(lampGroup);
 
-  const stickers = label('Do not lean on door', '#cdc7b6', '#343831', 512, 75);
-  const fleet = label('5632', '#242924', '#e2e2d3', 280, 108);
-  const warning = label('Do not pass between cars', '#c6c2b3', '#31332d', 768, 92);
-  const greenBullet = label('G', '#63813a', '#f5f5e8', 80, 80);
+  const stickers = label('Do not lean on door', 'warning', 512, 75);
+  const fleet = label('5632', 'fleet', 280, 108);
+  const warning = label('Do not pass between cars', 'warning', 768, 92);
+  const greenBullet = label('G', 'route', 80, 80);
   const map = routeMap();
   const ads = [0, 1, 2, 3].map((n) => adPoster(n));
   const led = ledSign('G   COURT SQ');
@@ -151,6 +153,7 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
           dark,
           rubber,
           stepsPerSeat: 6,
+          seats,
         }),
       );
       const routeHere = (k === 2 || ((k + (side > 0 ? 1 : 0)) % 3 === 0));
@@ -261,6 +264,7 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
   for (const g of benchGeos) g.dispose();
   return {
     group: root,
+    seats,
     lenses,
     setDoors(doorFraction: number) {
       for (const door of doors) {

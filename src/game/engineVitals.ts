@@ -32,6 +32,7 @@ export function getBand(G: GameEngine, stop: number): [number, number] {
 }
 
 export function addSanity(G: GameEngine, d: number, reason: string) {
+  if (G.freePlay) return;
   const [lo, hi] = G.getBand(G.bandStop);
   const before = G.san;
   G.san = Math.max(lo, Math.min(hi, G.san + d));
@@ -45,6 +46,7 @@ export function addSus(
   reason: string,
   watcher?: PersonObject,
 ) {
+  if (G.freePlay) return;
   G.sus = clampSuspicion(G.sus + n);
   if (n > 0) {
     G.peak = Math.max(G.peak, G.sus);
