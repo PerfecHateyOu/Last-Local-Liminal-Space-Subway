@@ -18,6 +18,23 @@ export type CutsceneAction =
   | { type: 'openDoors' }
   | { type: 'giveRecorder'; where: 'haven' };
 
+interface DialogueLine {
+  speaker: 'Mom' | 'Dad' | 'You';
+  line: string;
+}
+
+interface DialogueChoice {
+  line: string;
+  suspicion?: number;
+  sanity?: number;
+  reaction?: DialogueLine;
+}
+
+export interface CutsceneDialogue extends DialogueLine {
+  /** Choice zero is the calm reply used when the player skips the scene. */
+  choices?: readonly DialogueChoice[];
+}
+
 export interface CutsceneBeat {
   /** Duration of this beat in seconds (must be > 0). */
   dur: number;
@@ -29,6 +46,9 @@ export interface CutsceneBeat {
   hint?: string;
   hintDur?: number;
   action?: CutsceneAction;
+  /** Holds the cutscene clock here until the player advances or replies. */
+  dialogue?: CutsceneDialogue;
+  dadChecksMap?: boolean;
 }
 
 export interface CutsceneDef {
@@ -41,6 +61,62 @@ export interface CutsceneOptions {
   looped?: boolean;
   chapterStart?: boolean;
   isTouch?: boolean;
+  nextStop?: string;
+}
+
+const FAMILY_SHOTS: Record<DialogueLine['speaker'], CutsceneShot> = {
+  Dad: { yaw: 0.15, pitch: -0.02 },
+  Mom: { yaw: 0.42, pitch: -0.02 },
+  You: { yaw: -0.32, pitch: 0.02 },
+};
+
+function dialogueBeat(speaker: DialogueLine['speaker'], line: string, choices?: CutsceneDialogue['choices']): CutsceneBeat {
+  // Each exchange contributes one unit to progress. Advancing it takes player input.
+  return { dur: 1, shot: FAMILY_SHOTS[speaker], dialogue: { speaker, line, choices } };
+}
+
+function familyConversation(): CutsceneBeat[] {
+  // Suspicion per prompt: +0/+0/+4, then +0/+4/+8, then +0/+4 (up to +16 total).
+  // Sanity: the joke costs 3, keeping the odd detail to yourself costs 2 (up to −5 total).
+  return [
+    {
+      ...dialogueBeat('Dad', fillRoute('Thirteen stops on the map, counting this one. We’re getting off at {terminus}. Grandma said she’ll meet us upstairs.')),
+      dadChecksMap: true,
+    },
+    dialogueBeat('Mom', 'Did you remember everything? You doing okay?', [
+      { line: 'I’m good. Is Grandma making pancakes?' },
+      { line: 'Yeah. I’m just tired.' },
+      {
+        line: 'I thought I saw somebody in the window.', suspicion: 4,
+        reaction: { speaker: 'Mom', line: 'The window’s like a mirror in here. Hey, look at me a second.' },
+      },
+    ]),
+    dialogueBeat('Dad', 'Stay close when we get off, okay? It gets crowded by the stairs.', [
+      { line: 'I’ll stay with you.' },
+      {
+        line: 'I guess. I know my way.', suspicion: 4,
+        reaction: { speaker: 'Dad', line: 'I know you do. Humor me, okay?' },
+      },
+      {
+        line: 'What if I get off and you two don’t? Do I get all the brownies?', suspicion: 8, sanity: -3,
+        reaction: { speaker: 'Dad', line: 'Hey. We’re getting off together.' },
+      },
+    ]),
+    dialogueBeat('Mom', 'Grandma called this morning. She wanted to know if you still like the corner brownies.'),
+    dialogueBeat('Dad', 'She wraps mine in foil and tells me to save it for later. I eat it on the stairs every time.'),
+    dialogueBeat('You', 'Dad glances up at the map. In the glass, his reflection keeps looking after he’s turned back.'),
+    dialogueBeat('Mom', 'What are you looking at, honey?', [
+      {
+        line: 'Nothing. Just the lights.', sanity: -2,
+        reaction: { speaker: 'You', line: 'You look down at your shoes until the feeling passes.' },
+      },
+      {
+        line: 'Dad’s reflection moved after he did.', suspicion: 4,
+        reaction: { speaker: 'You', line: 'Mom looks at you a little longer, then checks the window herself.' },
+      },
+    ]),
+    dialogueBeat('Mom', 'Here. Sit by me. Your hands are cold.'),
+  ];
 }
 
 /**
@@ -52,10 +128,6 @@ export function buildCutscene(id: CutsceneId, opts: CutsceneOptions = {}): Cutsc
       const looped = !!opts.looped;
       const chapterStart = !!opts.chapterStart;
       const isTouch = !!opts.isTouch;
-
-      const dadLine = chapterStart
-        ? 'Grab a seat right here.'
-        : fillRoute('Grab a seat right here. Thirteen stops to {terminus}.');
 
       const lookHint = isTouch
         ? 'Drag to look around. Hold FLAG while looking at anything that changes.'
@@ -78,7 +150,7 @@ export function buildCutscene(id: CutsceneId, opts: CutsceneOptions = {}): Cutsc
         {
           dur: 2.4,
           shot: { yaw: 0.15, pitch: -0.02 },
-          sub: `<b>Dad:</b> ${dadLine}`,
+          sub: '<b>Dad:</b> Grab a seat right here.',
           subDur: 2.8,
           ...(looped ? {} : { hint: lookHint, hintDur: 7.0 }),
         },
@@ -99,6 +171,8 @@ export function buildCutscene(id: CutsceneId, opts: CutsceneOptions = {}): Cutsc
         });
       }
 
+      if (!chapterStart) beats.push(...familyConversation());
+
       beats.push(
         {
           dur: 1.0,
@@ -113,6 +187,10 @@ export function buildCutscene(id: CutsceneId, opts: CutsceneOptions = {}): Cutsc
           action: { type: 'closeDoors' },
         },
       );
+
+      if (!chapterStart) {
+        beats.push(dialogueBeat('Dad', `Next stop is ${opts.nextStop ?? fillRoute('{s2}')}. Eleven more after that.`));
+      }
 
       return {
         id: 'intro',
@@ -217,11 +295,17 @@ export class CutscenePlayer {
   public readonly title: string;
   public readonly beats: readonly CutsceneBeat[];
   public readonly totalDuration: number;
+  public readonly interactive: boolean;
 
   public index = 0;
   public beatElapsed = 0;
   public elapsed = 0;
   public finished = false;
+  private reply: DialogueChoice | undefined;
+  private replyLine: DialogueLine | undefined;
+  private showingReaction = false;
+  private suspicionDelta = 0;
+  private sanityDelta = 0;
 
   constructor(def: CutsceneDef) {
     if (!def.beats || def.beats.length === 0) {
@@ -239,10 +323,47 @@ export class CutscenePlayer {
     this.title = def.title;
     this.beats = def.beats;
     this.totalDuration = total;
+    this.interactive = this.beats.some((beat) => !!beat.dialogue);
   }
 
   public get currentBeat(): CutsceneBeat {
     return this.beats[this.index];
+  }
+
+  public get dialogue(): CutsceneDialogue | undefined {
+    if (this.finished) return undefined;
+    if (this.showingReaction) return this.reply?.reaction;
+    return this.replyLine ?? this.currentBeat.dialogue;
+  }
+
+  /** Freeze the gameplay values until the scene hands control back. Preserve a higher starting value. */
+  public dialogueOutcome(suspicion: number, sanity: number): { suspicion: number; sanity: number } {
+    return {
+      suspicion: suspicion + Math.min(this.suspicionDelta, Math.max(0, 49 - suspicion)),
+      sanity: Math.max(0, sanity + Math.max(-5, this.sanityDelta)),
+    };
+  }
+
+  public choose(index: number): 'beat' | null {
+    const choice = this.dialogue?.choices?.[index];
+    if (!choice) return null;
+    this.reply = choice;
+    this.replyLine = { speaker: 'You', line: choice.line };
+    this.suspicionDelta += choice.suspicion ?? 0;
+    this.sanityDelta += choice.sanity ?? 0;
+    return 'beat';
+  }
+
+  public advance(): 'beat' | 'finished' | null {
+    if (!this.interactive || this.finished || this.dialogue?.choices) return null;
+    if (this.reply?.reaction && !this.showingReaction) {
+      this.showingReaction = true;
+      return 'beat';
+    }
+    this.reply = undefined;
+    this.replyLine = undefined;
+    this.showingReaction = false;
+    return this.finishBeat(0);
   }
 
   public get progress(): number {
@@ -257,7 +378,7 @@ export class CutscenePlayer {
    * A huge `dt` advances at most one beat per call so no beat or action is ever jumped over.
    */
   public update(dt: number): 'beat' | 'finished' | null {
-    if (this.finished || dt <= 0 || !Number.isFinite(dt)) return null;
+    if (this.finished || this.currentBeat.dialogue || dt <= 0 || !Number.isFinite(dt)) return null;
 
     const cur = this.beats[this.index];
     const rem = cur.dur - this.beatElapsed;
@@ -269,7 +390,12 @@ export class CutscenePlayer {
 
     // Never carry a large dt spike into the next beat; only carry sub-frame remainder.
     const carry = dt <= 0.1 ? Math.max(0, dt - rem) : 0;
-    this.elapsed += rem;
+    return this.finishBeat(carry);
+  }
+
+  private finishBeat(carry: number): 'beat' | 'finished' {
+    const cur = this.currentBeat;
+    this.elapsed += cur.dur - this.beatElapsed;
 
     if (this.index + 1 >= this.beats.length) {
       this.beatElapsed = cur.dur;
@@ -280,7 +406,7 @@ export class CutscenePlayer {
 
     this.index += 1;
     const next = this.beats[this.index];
-    this.beatElapsed = Math.min(carry, next.dur * 0.99);
+    this.beatElapsed = next.dialogue ? 0 : Math.min(carry, next.dur * 0.99);
     this.elapsed += this.beatElapsed;
     return 'beat';
   }
@@ -291,6 +417,15 @@ export class CutscenePlayer {
    */
   public skip(): CutsceneAction[] {
     if (this.finished) return [];
+    // Skipping at any point uses the entire calm path, including prompts already answered.
+    // As on a fully watched calm path, keeping the window detail quiet costs 2 sanity.
+    this.suspicionDelta = 0;
+    this.sanityDelta = 0;
+    for (const beat of this.beats) {
+      const calm = beat.dialogue?.choices?.[0];
+      this.suspicionDelta += calm?.suspicion ?? 0;
+      this.sanityDelta += calm?.sanity ?? 0;
+    }
     const actions: CutsceneAction[] = [];
     for (let i = this.index + 1; i < this.beats.length; i++) {
       const action = this.beats[i].action;

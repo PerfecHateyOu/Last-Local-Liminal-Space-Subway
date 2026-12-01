@@ -25,7 +25,7 @@ const AIM = `const aimAt = (x, y, z) => { const e = G.eyePos; const dx = x - e.x
   G.ty = G.yaw = Math.atan2(-dx, -dz); G.tp = G.pitch = Math.atan2(dy, Math.hypot(dx, dz)); };`;
 
 test.describe('Practice stretch', () => {
-  test('the first ride starts with it; Skip goes straight to the ride, and it doesn’t come back', async ({ page }) => {
+  test('the first ride starts with it; Skip goes to boarding, and practice doesn’t come back', async ({ page }) => {
     const errs = watchErrors(page);
     await fresh(page);
     const game = await boardTrain(page);
@@ -37,7 +37,9 @@ test.describe('Practice stretch', () => {
     await coach(page).getByRole('button', { name: 'Skip practice' }).click();
     await expect(coach(page)).toHaveCount(0);
     expect(await game(`return { tut: G.tutorial, seen: localStorage.getItem('gtrain-tutorial') };`)).toEqual({ tut: null, seen: 'done' });
-    expect(await game(`advance(12); return G.phase;`)).toBe('ride');
+    await expect(page.getByTestId('cutscene-overlay')).toBeVisible();
+    await page.getByRole('button', { name: 'Skip cutscene' }).click();
+    expect(await game(`return G.phase;`)).toBe('ride');
 
     await page.reload();
     await boardTrain(page);
@@ -107,7 +109,8 @@ test.describe('Practice stretch', () => {
     // Done: a fresh ride (nothing from the lesson carries over).
     await coach(page).getByRole('button', { name: 'Start the ride' }).click();
     await expect(coach(page)).toHaveCount(0);
-    const ride = await game(`advance(12); return { phase: G.phase, sus: G.sus, flags: G.segFlags.length, tut: G.tutorial, seen: localStorage.getItem('gtrain-tutorial') };`);
+    await page.getByRole('button', { name: 'Skip cutscene' }).click();
+    const ride = await game(`return { phase: G.phase, sus: G.sus, flags: G.segFlags.length, tut: G.tutorial, seen: localStorage.getItem('gtrain-tutorial') };`);
     expect(ride).toEqual({ phase: 'ride', sus: 0, flags: 0, tut: null, seen: 'done' });
     expect(errs).toEqual([]);
   });
@@ -119,7 +122,7 @@ test.describe('Practice stretch', () => {
       // On to the mask lesson directly, and answer oddly.
       G.tutorial.view.canNext = true; G.tutorial.next(); advance(3.7);
       const i = G.choice.items.findIndex((c) => c.val === 'off'); G.pickChoiceIndex(i); advance(0.1);
-      const lesson = G.tutorial.view.body; G.finishTutorial(true); advance(12);
+      const lesson = G.tutorial.view.body; G.finishTutorial(true); G.skipCutscene();
       return { lesson, sus: G.sus, runs: localStorage.getItem('gtrain-runs'), phase: G.phase };`);
     expect(r.lesson).toContain('would raise her Suspicion');
     expect(r).toMatchObject({ sus: 0, runs: null, phase: 'ride' });

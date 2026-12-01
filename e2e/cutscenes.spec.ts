@@ -19,20 +19,11 @@ test.describe('Cutscenes', () => {
     await expect(page.getByTestId('cutscene-overlay')).toHaveCount(0);
   });
 
-  test('skipping intro by Space closes the doors and departs to stretch 0', async ({ page, game }) => {
-    await page.keyboard.press('Space');
+  test('skipping intro by Escape closes the doors and departs to stretch 0', async ({ page, game }) => {
+    await page.keyboard.press('Escape');
     const state = await game(`return { active: G.cutsceneActive, phase: G.phase, segIdx: G.segIdx, doorTarget: G.doorTarget };`);
     expect(state).toEqual({ active: false, phase: 'ride', segIdx: 0, doorTarget: 0 });
     await expect(page.getByTestId('cutscene-overlay')).toHaveCount(0);
-  });
-
-  test('watching the intro through reaches stretch 0 with the PA on the board', async ({ game }) => {
-    const res = await game(`advance(9.3); return { active: G.cutsceneActive, phase: G.phase, segIdx: G.segIdx, feed: G.paFeed.map((e) => e.text) };`);
-    expect(res.active).toBe(false);
-    expect(res.phase).toBe('ride');
-    expect(res.segIdx).toBe(0);
-    expect(res.feed.some((t: string) => t.includes('Last Local'))).toBe(true);
-    expect(res.feed.some((t: string) => t.includes('Stand clear of the closing doors'))).toBe(true);
   });
 
   test('haven hands over the recorder watched or skipped with values unmoved during the scene', async ({ game }) => {

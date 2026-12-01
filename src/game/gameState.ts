@@ -249,6 +249,8 @@ export class GameEngine {
   /** Active in-engine cutscene player and end callback. */
   public cutscene: CutscenePlayer | null = null;
   private cutsceneOnEnd: (() => void) | null = null;
+  private dadMapLookUntil = 0;
+  private momCheckIn: 'waiting' | 'pending' | 'said' = 'waiting';
 
   public get cutsceneActive(): boolean {
     return !!this.cutscene && !this.cutscene.finished;
@@ -674,6 +676,8 @@ export class GameEngine {
     this.choice = null;
     this.cutscene = null;
     this.cutsceneOnEnd = null;
+    this.dadMapLookUntil = 0;
+    this.momCheckIn = 'waiting';
     this.paused = false;
     this.currentChapter = CHAPTERS[0];
     this.chapterRollsign = null;
@@ -819,10 +823,12 @@ export class GameEngine {
     this.flagHeld = false;
     this.setMoveInput(0, 0);
 
+    const from = CHAPTER_START_SEGMENT[this.startChapter] ?? 0;
     const def = buildCutscene(id, {
       looped: this.looped,
-      chapterStart: (CHAPTER_START_SEGMENT[this.startChapter] ?? 0) > 0,
+      chapterStart: from > 0,
       isTouch: this.isTouch,
+      nextStop: id === 'intro' ? routeText()[`s${SEGS[from].stop}`] : undefined,
     });
     this.cutscene = new CutscenePlayer(def);
     this.cutsceneOnEnd = onEnd ?? null;
@@ -831,12 +837,38 @@ export class GameEngine {
   }
 
   public skipCutscene() {
-    if (!this.cutscene) return;
-    const actions = this.cutscene.skip();
+    const cutscene = this.cutscene;
+    if (!cutscene) return;
+    if (cutscene.interactive) {
+      // Keep the boarding PA feed and gameplay hint timers identical to the watched calm path.
+      // The cutscene clock never changes GT, so replaying that text uses the same timestamps.
+      for (const beat of cutscene.beats.slice(cutscene.index + 1)) {
+        if (beat.pa) this.setPA(beat.pa, beat.paDur ?? 3.5, { speak: false });
+        if (beat.hint) this.setHint(beat.hint, beat.hintDur ?? 5.0);
+      }
+    }
+    const actions = cutscene.skip();
     for (const action of actions) {
       this.runCutsceneAction(action);
     }
     this.endCutscene(true);
+  }
+
+  public chooseCutsceneReply(index: number) {
+    this.handleCutsceneAdvance(this.cutscene?.choose(index) ?? null);
+  }
+
+  public advanceCutscene() {
+    this.handleCutsceneAdvance(this.cutscene?.advance() ?? null);
+  }
+
+  private handleCutsceneAdvance(result: 'beat' | 'finished' | null) {
+    if (result === 'beat' && this.cutscene) {
+      this.applyCutsceneBeat(this.cutscene.currentBeat);
+      this.notifyUI();
+    } else if (result === 'finished') {
+      this.endCutscene(false);
+    }
   }
 
   private applyCutsceneBeat(beat: CutsceneBeat) {
@@ -852,7 +884,12 @@ export class GameEngine {
     if (beat.pa) {
       this.setPA(beat.pa, beat.paDur ?? 3.5, { speak: false });
     }
-    if (beat.sub) {
+    if (beat.dialogue) {
+      // The family panel is its own line display. GT is frozen, so the boarding subtitle
+      // would otherwise still be there when the HUD comes back for the departure PA.
+      this.subHtml = '';
+      this.subUntil = 0;
+    } else if (beat.sub) {
       this.setSub(beat.sub, beat.subDur ?? Math.max(2.0, beat.dur));
     }
     if (beat.hint) {
@@ -881,10 +918,11 @@ export class GameEngine {
   }
 
   private endCutscene(skipped: boolean) {
+    const cutscene = this.cutscene;
     const onEnd = this.cutsceneOnEnd;
     this.cutscene = null;
     this.cutsceneOnEnd = null;
-    if (skipped) {
+    if (skipped || cutscene?.interactive) {
       this.subHtml = '';
       this.subUntil = 0;
     }
@@ -893,7 +931,23 @@ export class GameEngine {
     this.snapArc = 0;
     this.snapPeak = 0;
     this.snapCd = 1.0;
+    if (cutscene?.interactive) {
+      // Land on the same departure pose even if the player skipped before the doors moved.
+      this.ty = this.yaw = cutscene.currentBeat.shot.yaw;
+      this.tp = this.pitch = cutscene.currentBeat.shot.pitch;
+      this.doorOpen = this.doorTarget;
+      const dad = this.carBuilder.parents[1];
+      dad.head.rotation.set(dad.pitch ?? 0.5, dad.yaw ?? 0, 0);
+      if (dad.phone) dad.phone.visible = dad.mode === 'phone';
+    }
     onEnd?.();
+    if (cutscene?.interactive) {
+      // Commit at departure, after the first stop's normal drift. skip() replaces any replies
+      // picked so far with the full calm path, including the quiet reply's sanity cost.
+      const outcome = cutscene.dialogueOutcome(this.sus, this.san);
+      if (outcome.suspicion !== this.sus) this.addSus(outcome.suspicion - this.sus, 'Conversation before departure');
+      if (outcome.sanity !== this.san) this.addSanity(outcome.sanity - this.san, 'Conversation before departure');
+    }
     this.notifyUI();
   }
 
@@ -1259,6 +1313,8 @@ export class GameEngine {
       return;
     }
 
+    if (seg.stop === 3 || seg.stop === 8) this.dadMapLookUntil = this.GT + 2.5;
+
     const tick = seg.type === 'false' ? seg.tick : null;
     rec.type = seg.type || 'real';
     rec.tick = tick;
@@ -1375,6 +1431,10 @@ export class GameEngine {
   public departNext() {
     if (this.phase === 'end') return;
     this.setPA('Stand clear of the closing doors, please.', 3.0, { chime: false });
+    const stop = this.seg?.stop;
+    if (!this.freePlay && (stop === 3 || stop === 8) && !this.subHtml && this.currentCarIndex === 1) {
+      this.say(1, fillRoute(`${13 - stop} more stops to {terminus}.`), 2.5);
+    }
     audioEngine.chime();
     this.sched(1.4, () => {
       this.doorTarget = 0;
@@ -1790,7 +1850,9 @@ export class GameEngine {
       // suspicion, choice timer, and world motion all stand still.
       this.updateMusic(dt);
       const beat = this.cutscene!.currentBeat;
-      if (settings.effectsReduced()) {
+      const reduced = settings.effectsReduced();
+      if (this.cutscene!.interactive) this.updateCutsceneDadLook(!!beat.dadChecksMap, reduced ? 1 : 1 - Math.exp(-5 * dt));
+      if (reduced) {
         this.yaw = this.ty;
         this.pitch = this.tp;
         if (beat.shot.eye && this.phase !== 'trial') {
@@ -1822,13 +1884,7 @@ export class GameEngine {
       this.camera.updateMatrixWorld();
       this.applyLighting();
 
-      const ev = this.cutscene!.update(dt);
-      if (ev === 'beat') {
-        this.applyCutsceneBeat(this.cutscene!.currentBeat);
-        this.notifyUI();
-      } else if (ev === 'finished') {
-        this.endCutscene(false);
-      }
+      this.handleCutsceneAdvance(this.cutscene!.update(dt));
       return;
     }
 
@@ -1845,6 +1901,9 @@ export class GameEngine {
         this.tier = tier;
         if (tier > oldTier) {
           audioEngine.tierTransitionWhisper(tier);
+          if (this.momCheckIn === 'waiting' && (this.phase === 'ride' || this.phase === 'stop')) {
+            this.momCheckIn = 'pending';
+          }
         }
         this.notifyUI();
       }
@@ -1883,6 +1942,13 @@ export class GameEngine {
     if (this.chapterRollsign && this.GT > this.chapterRollsign.until) {
       this.chapterRollsign = null;
       this.notifyUI();
+    }
+    if (
+      this.momCheckIn === 'pending' && this.phase === 'ride' && this.currentCarIndex === 1 &&
+      !this.carBuilder.parents[0].frozen && !evp.raised && !this.tapePlaying && !this.conductorBusy()
+    ) {
+      this.momCheckIn = 'said';
+      this.say(0, 'You okay, hon?', 2.5);
     }
   }
 
@@ -2523,7 +2589,12 @@ export class GameEngine {
 
       let ty = 0;
       let tp = 0.55;
-      if (p.mode === 'player') {
+      const routeMap = this.carBuilder.maps[0];
+      const checkingMap = p.i === 1 && p.mode !== 'player' && this.GT < this.dadMapLookUntil && routeMap;
+      if (checkingMap) {
+        routeMap.mesh.getWorldPosition(this.tmpVec2);
+        [ty, tp] = this.aimLocal(p, this.tmpVec2);
+      } else if (p.mode === 'player') {
         [ty, tp] = this.aimLocal(p, this.camera.position);
       } else if (p.mode === 'other') {
         other.head.getWorldPosition(this.tmpVec2);
@@ -2542,11 +2613,28 @@ export class GameEngine {
       p.pitch = (p.pitch || 0.5) + (tp - (p.pitch || 0.5)) * k;
       p.head.rotation.set(p.pitch, p.yaw, 0);
 
-      if (p.phone) p.phone.visible = p.mode === 'phone';
+      if (p.phone) p.phone.visible = p.mode === 'phone' && !checkingMap;
       const [py, pp] = this.aimLocal(p, this.camera.position);
       const [fy, fp] = this.nightmare ? [NIGHTMARE.facingYaw, NIGHTMARE.facingPitch] : [0.22, 0.25];
       p.facing = p.mode === 'player' && Math.abs((p.yaw || 0) - py) < fy && Math.abs((p.pitch || 0) - pp) < fp;
     });
+  }
+
+  private updateCutsceneDadLook(checkingMap: boolean, blend: number) {
+    const dad = this.carBuilder.parents[1];
+    const head = dad.head.rotation;
+    let yaw = dad.yaw ?? 0;
+    let pitch = dad.pitch ?? 0.5;
+    const routeMap = this.carBuilder.maps[0];
+    if (checkingMap && routeMap) {
+      routeMap.mesh.getWorldPosition(this.tmpVec2);
+      [yaw, pitch] = this.aimLocal(dad, this.tmpVec2);
+      yaw = Math.max(-1.35, Math.min(1.35, yaw));
+    }
+    // Only move the rendered pose. The normal parent mode, gaze and timers stay frozen.
+    head.y += (yaw - head.y) * blend;
+    head.x += (pitch - head.x) * blend;
+    if (dad.phone) dad.phone.visible = dad.mode === 'phone' && !checkingMap;
   }
 
   private updateStrangers() {
