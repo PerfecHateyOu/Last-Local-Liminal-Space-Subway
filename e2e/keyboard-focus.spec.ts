@@ -50,7 +50,7 @@ test('from a fresh start the whole loop plays from the keyboard', async ({ page 
   await page.keyboard.press('Enter');
   const intro = page.getByTestId('cutscene-overlay');
   await expect(intro).toBeVisible();
-  await page.keyboard.press('Space');
+  await page.keyboard.press('Escape');
   await expect(intro).toHaveCount(0);
 
   // P pauses with focus on Resume; Enter resumes.

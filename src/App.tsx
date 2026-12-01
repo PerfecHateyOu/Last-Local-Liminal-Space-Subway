@@ -205,7 +205,7 @@ export default function App() {
   }, []);
 
   const requestLock = useCallback(() => {
-    if (isTouch) return;
+    if (isTouch || engineRef.current?.cutscene?.interactive) return;
     const canvas = containerRef.current?.querySelector('canvas');
     // Raw mouse input when it's on and supported; failures show "Click to look around".
     pointerLock.lock(canvas);
@@ -653,7 +653,32 @@ export default function App() {
         if (e.code !== 'KeyM' && e.code !== 'KeyP') return;
       }
 
+      if (!G.paused && G.cutscene?.interactive) {
+        if (e.code === 'Escape') {
+          e.preventDefault();
+          if (!e.repeat) G.skipCutscene();
+          return;
+        }
+
+        const replyKey = /^(?:Digit|Numpad)([1-3])$/.exec(e.code);
+        if (replyKey) {
+          e.preventDefault();
+          if (!e.repeat) G.chooseCutsceneReply(Number(replyKey[1]) - 1);
+          return;
+        }
+
+        if (e.code === 'Enter' || e.code === 'Space') {
+          if (!e.repeat && e.target instanceof Element && e.target.closest('[data-cutscene-control]')) {
+            return; // The focused button handles native keyboard activation.
+          }
+          e.preventDefault();
+          if (!e.repeat) G.advanceCutscene();
+          return;
+        }
+      }
+
       if ((e.code === 'KeyP' || e.code === 'Escape') && G.phase !== 'menu' && G.phase !== 'end') {
+        if (e.repeat) return;
         if (G.paused) resumeGame();
         else pauseGame();
         return;
@@ -988,6 +1013,8 @@ export default function App() {
     }
   };
 
+  const cutscene = engineRef.current?.cutscene;
+
   return (
     <div className="relative w-screen h-dvh overflow-hidden bg-ink text-cream font-sans">
       {/* 3D Canvas Stage */}
@@ -1009,26 +1036,28 @@ export default function App() {
 
       {/* Interactive HUD Overlay */}
       {engineRef.current && (
-        <HUD
-          engine={engineRef.current}
-          onPause={handlePause}
-          onToggleMute={handleToggleMute}
-          isMuted={isMuted}
-          onFlagDown={handleFlagDown}
-          onFlagUp={handleFlagUp}
-          onToggleCamera={() => {
-            engineRef.current?.toggleCamera();
-            triggerUpdate();
-          }}
-          onToggleAlbum={() => {
-            polaroidManager.toggleAlbum();
-            triggerUpdate();
-          }}
-          onOpenRouteSelector={openRouteSelector}
-          paBoardOpen={paBoardOpen}
-          paBoardUnread={paBoardUnread}
-          onTogglePaBoard={togglePaBoard}
-        />
+        <div inert={cutscene?.interactive} hidden={!!cutscene?.dialogue}>
+          <HUD
+            engine={engineRef.current}
+            onPause={handlePause}
+            onToggleMute={handleToggleMute}
+            isMuted={isMuted}
+            onFlagDown={handleFlagDown}
+            onFlagUp={handleFlagUp}
+            onToggleCamera={() => {
+              engineRef.current?.toggleCamera();
+              triggerUpdate();
+            }}
+            onToggleAlbum={() => {
+              polaroidManager.toggleAlbum();
+              triggerUpdate();
+            }}
+            onOpenRouteSelector={openRouteSelector}
+            paBoardOpen={paBoardOpen}
+            paBoardUnread={paBoardUnread}
+            onTogglePaBoard={togglePaBoard}
+          />
+        </div>
       )}
 
       {/* Vintage Polaroid 600 Viewfinder & Flash */}
@@ -1109,10 +1138,12 @@ export default function App() {
       )}
 
       {/* Cutscene Overlay */}
-      {engineRef.current?.cutsceneActive && !paused && phase !== 'menu' && phase !== 'end' && (
+      {cutscene && !paused && phase !== 'menu' && phase !== 'end' && (
         <CutsceneOverlay
-          cutscene={engineRef.current.cutscene!}
+          cutscene={cutscene}
           isTouch={isTouch}
+          onAdvance={() => engineRef.current?.advanceCutscene()}
+          onChoose={(index) => engineRef.current?.chooseCutsceneReply(index)}
           onSkip={() => {
             engineRef.current?.skipCutscene();
             triggerUpdate();

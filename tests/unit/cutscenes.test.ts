@@ -20,16 +20,17 @@ test('all four scene definitions build with sane beats and shots', () => {
   }
 });
 
-test('intro keeps Dad line full on a fresh ride and shortens it on a chapter start', () => {
+test('intro keeps boarding and counts the stops on a fresh ride, while chapter starts keep the short intro', () => {
   const fresh = buildCutscene('intro', { chapterStart: false, looped: false });
   const chapter = buildCutscene('intro', { chapterStart: true, looped: false });
 
-  const freshDad = fresh.beats.find((b) => b.sub?.includes('Dad:'))!;
-  const chapterDad = chapter.beats.find((b) => b.sub?.includes('Dad:'))!;
-
-  assert.ok(freshDad.sub!.includes('Thirteen stops to Court Square.'));
-  assert.ok(!chapterDad.sub!.includes('Thirteen stops'));
-  assert.ok(chapterDad.sub!.includes('Grab a seat right here.'));
+  for (const intro of [fresh, chapter]) {
+    assert.ok(intro.beats.some((beat) => beat.sub?.includes('You board at')));
+    assert.ok(intro.beats.some((beat) => beat.sub?.includes('Grab a seat right here.')));
+  }
+  assert.match(fresh.beats.find((beat) => beat.dialogue?.speaker === 'Dad')!.dialogue!.line, /Thirteen stops.*Court Square/);
+  assert.equal(new CutscenePlayer(fresh).interactive, true);
+  assert.equal(new CutscenePlayer(chapter).interactive, false);
 });
 
 test('intro looped adds the repeat beat after Mom and omits the look-around hint', () => {
@@ -130,4 +131,74 @@ test('skip() returns every remaining action in order and skipping twice is a no-
 
   const second = player.skip();
   assert.deepEqual(second, []);
+});
+
+function finishIntro(path: number[]) {
+  const player = new CutscenePlayer(buildCutscene('intro'));
+  let prompt = 0;
+  const actions: string[] = [];
+  for (let step = 0; !player.finished && step < 30; step++) {
+    const choices = player.dialogue?.choices;
+    if (choices) {
+      const choice = path[prompt++];
+      const index = player.index;
+      assert.equal(player.update(300), null);
+      assert.equal(player.advance(), null);
+      assert.equal(player.choose(choices.length), null);
+      assert.equal(player.choose(choice), 'beat');
+      assert.deepEqual(player.dialogue, { speaker: 'You', line: choices[choice].line });
+      assert.equal(player.choose(choice), null);
+      assert.equal(player.index, index);
+    } else {
+      const action = player.currentBeat.action;
+      if (action) actions.push(action.type);
+      const event = player.dialogue ? player.advance() : player.update(300);
+      assert.notEqual(event, null);
+    }
+  }
+  assert.equal(prompt, path.length);
+  assert.equal(player.finished, true);
+  assert.deepEqual(actions, ['chime', 'closeDoors']);
+  return player;
+}
+
+test('every family dialogue path resolves with the documented suspicion and sanity deltas', () => {
+  for (const [first, firstSus] of [0, 0, 4].entries()) {
+    for (const [second, secondSus] of [0, 4, 8].entries()) {
+      for (const [third, thirdSus] of [0, 4].entries()) {
+        const player = finishIntro([first, second, third]);
+        const suspicion = firstSus + secondSus + thirdSus;
+        const loss = (second === 2 ? 3 : 0) + (third === 0 ? 2 : 0);
+        assert.deepEqual(player.dialogueOutcome(0, 100), { suspicion, sanity: 100 - loss });
+        assert.deepEqual(player.dialogueOutcome(48, 1), {
+          suspicion: Math.min(49, 48 + suspicion),
+          sanity: Math.max(0, 1 - loss),
+        });
+      }
+    }
+  }
+});
+
+test('skipping at any unfinished step resets earlier choices to the fully watched calm path', () => {
+  const def = buildCutscene('intro');
+  const calm = finishIntro([0, 0, 0]).dialogueOutcome(0, 100);
+  assert.deepEqual(calm, { suspicion: 0, sanity: 98 });
+
+  let steps = 0;
+  // Try skipping after every possible screen along the highest-suspicion path.
+  while (true) {
+    const player = new CutscenePlayer(def);
+    for (let i = 0; !player.finished && i < steps; i++) {
+      const choices = player.dialogue?.choices;
+      if (choices) player.choose(choices.length - 1);
+      else if (player.dialogue) player.advance();
+      else player.update(300);
+    }
+    if (player.finished) break;
+    player.skip();
+    assert.equal(player.finished, true);
+    assert.deepEqual(player.dialogueOutcome(0, 100), calm);
+    steps++;
+    assert.ok(steps < 30);
+  }
 });
