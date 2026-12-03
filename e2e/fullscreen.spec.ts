@@ -44,6 +44,10 @@ test.describe('full screen', () => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await fresh(page, { fullscreenOnBoard: false });
     await boardTrain(page);
+    // Mid-ride, like the sibling tests: during the intro conversation the HUD is
+    // inert (App.tsx wraps it in `inert` while a cutscene is interactive), so its
+    // buttons can't be clicked until the ride starts.
+    await page.evaluate(() => { const G = (window as any).__G; G.Q = []; G.startSegment(2); });
 
     const hud = page.getByRole('button', { name: 'Full screen', exact: true });
     await expect(hud).toBeVisible();

@@ -36,6 +36,14 @@ export class PointerLock {
   private lockGen = 0;
   /** Expected `pointerlockerror` events from `{ unadjustedMovement: true }` attempts that fall back to plain lock. */
   private rawErrorExpected = 0;
+  /**
+   * True from `lock()` until the first locked pointermove is consumed. When the lock
+   * engages, the browser warps the cursor to the center and reports that warp as a
+   * pointermove with a large movementX/Y; treating it as look input snaps the view
+   * (e.g. on resume from pause). The warp can arrive before `pointerlockchange` is
+   * delivered, so the flag is armed here, at request time, not in the change handler.
+   */
+  private jumpPending = false;
   private started = false;
   /** "Click to look around" is showing (a lock request failed). */
   public hint = false;
@@ -112,6 +120,7 @@ export class PointerLock {
     const gen = ++this.lockGen;
     this.quietRemaining = 0;
     this.cancelInFlight = false;
+    this.jumpPending = true;
     this.lockEventPending = true;
     this.pendingLockGen = gen;
     const clearPendingIfOwned = () => {
@@ -182,9 +191,20 @@ export class PointerLock {
     );
   }
 
+  /**
+   * True once per `lock()`: the first locked pointermove is the cursor warp that comes
+   * with engaging the lock, not the player looking. Callers swallow that one move.
+   */
+  public consumeJump(): boolean {
+    if (!this.jumpPending) return false;
+    this.jumpPending = false;
+    return true;
+  }
+
   public unlock(opts: { quiet?: boolean } = {}) {
     this.start();
     this.lockGen++;
+    this.jumpPending = false;
     if (!this.isLocked) {
       if (this.lockEventPending) this.cancelInFlight = true;
       return;

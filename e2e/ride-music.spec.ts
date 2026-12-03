@@ -67,11 +67,13 @@ test.describe('Ride music', () => {
     const resumed = await game(`${RM} advance(1); await sleep(1500); return { pos: RM.pos, out: RM.pauseGain.gain.value };`);
     expect(resumed.pos).toBeGreaterThan(before);
     expect(resumed.pos).toBeLessThan(before + 8); // carried on from where it was
-    expect(resumed.out).toBeGreaterThan(0.9);
+    // The fade back in is exponential (0.35 s time constant) and the audio clock can lag
+    // wall time under load, so poll for the level instead of sampling it once.
+    await expect.poll(() => game(`${RM} return RM.pauseGain.gain.value;`)).toBeGreaterThan(0.9);
   });
 
   test('it steps back for the doors, under announcements, and while you listen to the recorder', async ({ game }) => {
-    const r = await game(`${RM} ride(1); G.Q = []; G.seg._masks = []; advance(2); // no prompt can interrupt
+    const r = await game(`${RM} ride(1); G.Q = []; G.seg._masks = []; G.conductorAt = null; advance(2); // no prompt can interrupt; the conductor's random line would duck the baseline
       const cruising = RM.target;
       G.setPA('The next stop is Classon Av.', 4); advance(0.1); const announcing = RM.target; advance(4.2);
       window.__EVP.hasRecorder = true; G.toggleRecorder(); advance(0.1); const listening = RM.target; G.toggleRecorder(); advance(0.1);
