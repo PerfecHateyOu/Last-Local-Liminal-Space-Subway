@@ -75,18 +75,39 @@ describe('PointerLock cursor-warp swallow', () => {
       },
     } as unknown as Element;
 
-    expect(pl.consumeJump()).toBe(false); // never locked: nothing to swallow
+    expect(pl.consumeJump(-166, 0)).toBe(false); // never locked: nothing to swallow
     pl.lock(el);
-    expect(pl.consumeJump()).toBe(true); // the warp that comes with engaging
-    expect(pl.consumeJump()).toBe(false); // real moves after that pass through
+    expect(pl.consumeJump(-166, 0)).toBe(true); // the warp that comes with engaging
+    expect(pl.consumeJump(-166, 0)).toBe(false); // real moves after that pass through
 
     pl.unlock();
     pl.lock(el);
     pl.unlock(); // unlocked before any move arrived
-    expect(pl.consumeJump()).toBe(false);
+    expect(pl.consumeJump(-166, 0)).toBe(false);
 
     pl.lock(el); // a fresh lock re-arms it
-    expect(pl.consumeJump()).toBe(true);
+    expect(pl.consumeJump(-166, 0)).toBe(true);
+  });
+
+  test('a small first locked move is real input and passes through', () => {
+    const env = installFakeDocument();
+    cleanup = env.restore;
+
+    const pl = new PointerLock();
+    const el = {
+      requestPointerLock() {
+        env.setLocked(el);
+        return Promise.resolve();
+      },
+    } as unknown as Element;
+
+    pl.lock(el);
+    expect(pl.consumeJump(6, -3)).toBe(false); // genuine first look movement: not eaten
+    expect(pl.consumeJump(-166, 0)).toBe(false); // disarmed after the first move either way
+
+    pl.unlock();
+    pl.lock(el);
+    expect(pl.consumeJump(0, 120)).toBe(true); // a large vertical warp is still swallowed
   });
 });
 
