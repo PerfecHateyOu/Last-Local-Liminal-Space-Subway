@@ -515,6 +515,8 @@ export default function App() {
       const { lookSensitivity: sens, invertY } = settings.get();
       const ySign = invertY ? -1 : 1;
       if (e.pointerType === 'mouse' && pointerLock.isLocked) {
+        // The first locked move after engaging is the browser's cursor warp, not a look.
+        if (pointerLock.consumeJump()) return;
         G.ty = limitYaw(G.phase, G.ty - e.movementX * 0.0022 * sens);
         G.tp = Math.max(-0.6, Math.min(0.72, G.tp - ySign * e.movementY * 0.0022 * sens));
         return;

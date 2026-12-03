@@ -43,7 +43,7 @@ test.describe('Prompts and labels', () => {
   test('E away from a gangway door says where the doors are', async ({ page, game }) => {
     await game(`ride(1); G.hintText = '';`);
     await page.keyboard.press('KeyE');
-    expect(await game(`return [G.hintText, G.nearGangwayDoor];`)).toEqual(['Walk to the end of the car to open a gangway door.', null]);
+    expect(await game(`return [G.hintText, G.nearGangwayDoor];`)).toEqual(['Look at an empty seat to sit, or walk to the end to open a gangway door.', null]);
   });
 
   test('every main action visibly responds: recorder, camera, evidence log, line switch, settings', async ({ page, game }) => {

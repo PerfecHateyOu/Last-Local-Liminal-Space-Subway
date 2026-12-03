@@ -38,9 +38,12 @@ test.describe('Screen effects: Reduced, set in the game', () => {
     expect(await page.evaluate(() => document.documentElement.dataset.effects)).toBe('reduced');
     const animation = (sel: string) => page.locator(sel).first().evaluate((el) => getComputedStyle(el).animationName);
     expect(await animation('.transit-sign-header')).toBe('none');
-    expect(await animation('.animate-pulse')).toBe('none');
-    await game(`G.resume(); window.__P.setViewfinder(true); G.takePolaroidPhoto(); G.notifyUI();`);
-    await expect(page.getByTestId('camera-flash')).toHaveClass(/bg-white\/25/);
+    // The pulsing light is the PA toast's dot (animate-ping); show a PA so it exists.
+    await game(`G.setPA('Test announcement', 30); G.notifyUI();`);
+    expect(await animation('.animate-ping')).toBe('none');
+    // The flash lasts 220 ms: read its class in the same page turn that fires it.
+    const flashClass = await game(`G.resume(); window.__P.setViewfinder(true); G.takePolaroidPhoto(); G.notifyUI(); await sleep(30); return document.querySelector('[data-testid="camera-flash"]')?.className ?? '';`);
+    expect(flashClass).toContain('bg-white/25');
 
     // "Always on" brings them back, even if the device asks for reduced motion.
     await game(`window.__S.set({ screenEffects: 'full' }); G.pause();`);

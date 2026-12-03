@@ -62,6 +62,34 @@ afterEach(() => {
   cleanup = null;
 });
 
+describe('PointerLock cursor-warp swallow', () => {
+  test('consumeJump is true once per lock, and unlock disarms it', () => {
+    const env = installFakeDocument();
+    cleanup = env.restore;
+
+    const pl = new PointerLock();
+    const el = {
+      requestPointerLock() {
+        env.setLocked(el);
+        return Promise.resolve();
+      },
+    } as unknown as Element;
+
+    expect(pl.consumeJump()).toBe(false); // never locked: nothing to swallow
+    pl.lock(el);
+    expect(pl.consumeJump()).toBe(true); // the warp that comes with engaging
+    expect(pl.consumeJump()).toBe(false); // real moves after that pass through
+
+    pl.unlock();
+    pl.lock(el);
+    pl.unlock(); // unlocked before any move arrived
+    expect(pl.consumeJump()).toBe(false);
+
+    pl.lock(el); // a fresh lock re-arms it
+    expect(pl.consumeJump()).toBe(true);
+  });
+});
+
 describe('PointerLock stale async callbacks', () => {
   test('a stale raw-mouse rejection does not clear pending-event state of a newer lock', async () => {
     const env = installFakeDocument();
