@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from 'react';
 
 export type ScreenEffects = 'system' | 'full' | 'reduced';
+export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export interface Settings {
   /** Multiplier on mouse and touch look speed. */
@@ -21,6 +22,8 @@ export interface Settings {
    * device's reduced-motion setting.
    */
   screenEffects: ScreenEffects;
+  /** Render resolution cap and decorative exterior prop density. Never affects anomalies or cues. */
+  graphicsQuality: GraphicsQuality;
   /** Go full screen when boarding the train (where the browser allows it). */
   fullscreenOnBoard: boolean;
   /** Rides (and the practice stretch) start with sound off; M or the Sound button turns it on. */
@@ -46,6 +49,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gameVolume: 1,
   musicVolume: 1,
   screenEffects: 'system',
+  graphicsQuality: 'high',
   fullscreenOnBoard: true,
   startMuted: false,
   showHints: true,
@@ -78,6 +82,7 @@ function sanitize(raw: any): Settings {
     gameVolume: clamp(raw.gameVolume, 0, 1, d.gameVolume),
     musicVolume: clamp(raw.musicVolume, 0, 1, d.musicVolume),
     screenEffects: ['system', 'full', 'reduced'].includes(raw.screenEffects) ? raw.screenEffects : d.screenEffects,
+    graphicsQuality: ['low', 'medium', 'high'].includes(raw.graphicsQuality) ? raw.graphicsQuality : d.graphicsQuality,
     fullscreenOnBoard: typeof raw.fullscreenOnBoard === 'boolean' ? raw.fullscreenOnBoard : d.fullscreenOnBoard,
     startMuted: typeof raw.startMuted === 'boolean' ? raw.startMuted : d.startMuted,
     showHints: typeof raw.showHints === 'boolean' ? raw.showHints : d.showHints,

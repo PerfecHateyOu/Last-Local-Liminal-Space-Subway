@@ -31,6 +31,7 @@ import { CutsceneOverlay } from './components/CutsceneOverlay';
 import { PolaroidViewfinder } from './components/PolaroidViewfinder';
 import { PolaroidAlbum } from './components/PolaroidAlbum';
 import { RouteSelector } from './components/RouteSelector';
+import { FreePlayDock } from './components/FreePlayDock';
 import { polaroidManager } from './game/polaroidManager';
 import { routeManager } from './game/routeManager';
 import { RunHistoryRecord } from './types';
@@ -250,7 +251,14 @@ export default function App() {
     if (!containerRef.current) return;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    let pixelRatio = Math.min(window.devicePixelRatio || 1, isTouch ? 1.75 : 2);
+    const targetPixelRatio = (quality: 'low' | 'medium' | 'high') => {
+      const dpr = window.devicePixelRatio || 1;
+      if (quality === 'low') return Math.min(dpr, 1);
+      if (quality === 'medium') return Math.min(dpr, 1.5);
+      return Math.min(dpr, isTouch ? 1.75 : 2);
+    };
+    let lastQuality = settings.get().graphicsQuality;
+    let pixelRatio = targetPixelRatio(lastQuality);
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -289,10 +297,21 @@ export default function App() {
 
     // Create Engine instance
     const engine = new GameEngine(scene, camera, renderer, isTouch);
+    engine.carBuilder.applyGraphicsQuality(lastQuality);
     const glitchPass = new GlitchPass(renderer);
     // Registered after fit, so the renderer has its new size when the glitch target follows it.
     const fitGlitch = () => glitchPass.syncSize();
     window.addEventListener('resize', fitGlitch);
+    const unsubscribeQuality = settings.subscribe(() => {
+      const nextQuality = settings.get().graphicsQuality;
+      if (nextQuality === lastQuality) return;
+      lastQuality = nextQuality;
+      pixelRatio = targetPixelRatio(nextQuality);
+      renderer.setPixelRatio(pixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      glitchPass.syncSize();
+      engine.carBuilder.applyGraphicsQuality(nextQuality);
+    });
     engineRef.current = engine;
 
     // Test builds only (vite build --mode test): expose internals to the Playwright suite.
@@ -425,10 +444,12 @@ export default function App() {
 
     return () => {
       cancelAnimationFrame(animId);
+      unsubscribeQuality();
       window.removeEventListener('resize', fit);
       window.removeEventListener('resize', fitGlitch);
       window.removeEventListener('dragover', handleDragOver);
       window.removeEventListener('drop', handleDrop);
+      engine.carBuilder.dispose();
       glitchPass.dispose();
       renderer.dispose();
       if (containerRef.current) containerRef.current.style.transform = '';
@@ -752,6 +773,18 @@ export default function App() {
         return;
       }
 
+      // Free Play HUD / dock visibility toggle [H]
+      if (e.code === 'KeyH' && !e.repeat && G.freePlay) {
+        const target = e.target as HTMLElement | null;
+        const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+        if (!typing && !polaroidManager.isViewfinderOpen) {
+          e.preventDefault();
+          G.toggleFreePlayHud();
+          triggerUpdate();
+          return;
+        }
+      }
+
       // Polaroid Album [TAB] toggle
       if (e.code === 'Tab') {
         e.preventDefault();
@@ -1036,7 +1069,7 @@ export default function App() {
 
       {/* Interactive HUD Overlay */}
       {engineRef.current && (
-        <div inert={cutscene?.interactive} hidden={!!cutscene?.dialogue}>
+        <div inert={cutscene?.interactive} hidden={!!cutscene?.dialogue || (engineRef.current.freePlay && engineRef.current.freePlayHudHidden)}>
           <HUD
             engine={engineRef.current}
             onPause={handlePause}
@@ -1059,6 +1092,21 @@ export default function App() {
           />
         </div>
       )}
+
+      {/* Free Play Sandbox Control Dock (Free Play rides only) */}
+      {engineRef.current?.freePlay &&
+        !paused &&
+        phase !== 'menu' &&
+        phase !== 'end' &&
+        !cutscene &&
+        !polaroidManager.isViewfinderOpen &&
+        !polaroidManager.isAlbumOpen && (
+          <FreePlayDock
+            engine={engineRef.current}
+            onOpenRouteSelector={openRouteSelector}
+            onUpdate={triggerUpdate}
+          />
+        )}
 
       {/* Vintage Polaroid 600 Viewfinder & Flash */}
       {engineRef.current && (
@@ -1158,6 +1206,7 @@ export default function App() {
           onResume={handleResume}
           onRestart={handleRestart}
           onOpenSettings={() => setSettingsOpen(true)}
+          onMainMenu={() => window.location.reload()}
         />
       )}
 
@@ -1171,17 +1220,45 @@ export default function App() {
 
       {/* End of Ride Psychological Travel Report */}
       {phase === 'end' && engineRef.current?.freePlay && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
-          <section className="rounded-lg border border-white/20 bg-black p-6 text-center text-cream">
-            <h2 className="text-xl font-bold">Free Play complete</h2>
-            <p className="mt-2">You reached the last stop.</p>
-            <div className="mt-5 flex flex-wrap justify-center gap-3">
-              <button className="rounded bg-g-line px-4 py-2 font-bold text-g-line-ink" onClick={() => handlePlayAgain()}>
-                Ride again
-              </button>
-              <button className="rounded border border-white/30 px-4 py-2" onClick={() => window.location.reload()}>
-                Main menu
-              </button>
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/85 p-4">
+          <section className="w-full max-w-md rounded-xl border border-white/15 bg-[#0e110f] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden text-center text-cream">
+            <div className="h-1.5 w-full" style={{ backgroundColor: routeManager.activeRoute.bulletColor }} />
+            <div className="p-6 sm:p-7">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 font-mono text-3xs uppercase tracking-[0.16em] text-dim mb-3">
+                <span
+                  className="w-4 h-4 rounded-full font-extrabold text-[10px] flex items-center justify-center"
+                  style={{
+                    backgroundColor: routeManager.activeRoute.bulletColor,
+                    color: routeManager.activeRoute.bulletTextColor,
+                  }}
+                >
+                  {routeManager.routeId}
+                </span>
+                <span>End of the line</span>
+              </div>
+              <h2 className="text-2xl font-extrabold tracking-tight">Free Play complete</h2>
+              <p className="mt-2 text-sm text-dim">
+                You reached the last stop on the {routeManager.routeId} train
+                {polaroidManager.photos.length > 0
+                  ? ` with ${polaroidManager.photos.length} Polaroid ${polaroidManager.photos.length === 1 ? 'print' : 'prints'} in this session.`
+                  : '.'}
+              </p>
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <button
+                  type="button"
+                  className="rounded-lg bg-g-line px-5 py-2.5 text-sm font-bold text-g-line-ink hover:brightness-110 transition-all cursor-pointer"
+                  onClick={() => handlePlayAgain()}
+                >
+                  Ride again
+                </button>
+                <button
+                  type="button"
+                  className="rounded-lg border border-white/25 bg-white/5 px-5 py-2.5 text-sm font-semibold text-cream hover:border-white/45 transition-colors cursor-pointer"
+                  onClick={() => window.location.reload()}
+                >
+                  Main menu
+                </button>
+              </div>
             </div>
           </section>
         </div>

@@ -6,7 +6,14 @@
 import { fullscreenSupported } from '../ui/fullscreen';
 import React from 'react';
 import { X, Check as CheckIcon } from 'lucide-react';
-import { settings, useSettings, savedProgress, SENSITIVITY_RANGE, type ScreenEffects } from '../settings';
+import {
+  settings,
+  useSettings,
+  savedProgress,
+  SENSITIVITY_RANGE,
+  type ScreenEffects,
+  type GraphicsQuality,
+} from '../settings';
 import { haptics } from '../game/haptics';
 import { useEscape } from '../ui/escape';
 import { Overlay } from '../ui/Overlay';
@@ -20,6 +27,12 @@ const EFFECTS: Array<{ value: ScreenEffects; label: string }> = [
   { value: 'system', label: 'Match device' },
   { value: 'full', label: 'Full' },
   { value: 'reduced', label: 'Reduced' },
+];
+
+const QUALITY_OPTIONS: Array<{ value: GraphicsQuality; label: string }> = [
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'high', label: 'High' },
 ];
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
@@ -251,16 +264,50 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
             )}
           </Section>
 
-          {fullscreenSupported() && (
-            <Section title="Display">
+          <Section title="Display">
+            <div>
+              <div id="set-quality-label" className="text-sm text-cream font-semibold mb-1.5">
+                Graphics quality
+              </div>
+              <div
+                role="radiogroup"
+                aria-labelledby="set-quality-label"
+                aria-describedby="set-quality-note"
+                className="grid grid-cols-3 gap-1 p-1 rounded bg-black/40 border border-white/10"
+              >
+                {QUALITY_OPTIONS.map((o) => {
+                  const on = s.graphicsQuality === o.value;
+                  return (
+                    <button
+                      key={o.value}
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => settings.set({ graphicsQuality: o.value })}
+                      className={`py-2 px-1 rounded text-xs sm:text-sm transition-colors inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
+                        on
+                          ? 'bg-g-line text-g-line-ink font-black ring-2 ring-inset ring-g-line-ink/40'
+                          : 'text-cream font-semibold hover:bg-white/10 active:translate-y-px'
+                      }`}
+                    >
+                      {on && <CheckIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      {o.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p id="set-quality-note" className="mt-1.5 text-xs text-dim leading-snug">
+                Scales render resolution and decorative exterior props. Anomalies and cues stay identical.
+              </p>
+            </div>
+            {fullscreenSupported() && (
               <Check
                 label="Full screen when boarding"
                 hint="Hides the browser's bars during the ride. Press Esc (or use the pause menu) to leave."
                 checked={s.fullscreenOnBoard}
                 onChange={(v) => settings.set({ fullscreenOnBoard: v })}
               />
-            </Section>
-          )}
+            )}
+          </Section>
 
           <Section title="Spoilers">
             <Check

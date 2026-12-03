@@ -2,24 +2,25 @@
  * Pause Screen Overlay for LAST LOCAL
  */
 import React from 'react';
-import { Play, RotateCcw, Settings as SettingsIcon, Maximize2, Minimize2 } from 'lucide-react';
+import { Play, RotateCcw, Settings as SettingsIcon, Maximize2, Minimize2, Home } from 'lucide-react';
 import { fullscreenSupported, isStandalone, toggleFullscreen, useFullscreen } from '../ui/fullscreen';
 import { routeManager } from '../game/routeManager';
 import { GameEngine } from '../game/gameState';
 import { Overlay } from '../ui/Overlay';
 
-/** Settings and Full Screen: the secondary actions, outlined. */
+/** Settings, Full Screen, and Main Menu: the secondary actions, outlined. */
 const SECONDARY =
-  'w-full py-3 short-land:py-2.5 px-6 rounded border border-white/20 hover:border-white/40 bg-transparent hover:bg-white/5 active:translate-y-px text-cream font-bold text-base tracking-wide transition-colors flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream';
+  'w-full py-3 short-land:py-2 px-6 rounded border border-white/20 hover:border-white/40 bg-transparent hover:bg-white/5 active:translate-y-px text-cream font-bold text-base tracking-wide transition-colors flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream';
 
 interface PauseScreenProps {
   engine: GameEngine;
   onResume: () => void;
   onRestart: () => void;
   onOpenSettings: () => void;
+  onMainMenu?: () => void;
 }
 
-export const PauseScreen: React.FC<PauseScreenProps> = ({ engine, onResume, onRestart, onOpenSettings }) => {
+export const PauseScreen: React.FC<PauseScreenProps> = ({ engine, onResume, onRestart, onOpenSettings, onMainMenu }) => {
   const route = routeManager.activeRoute;
   const nextStop = routeManager.getStopName(engine.seg ? engine.seg.stop : 2);
   // The strip shows the line's name without its leading bullet letter.
@@ -57,7 +58,7 @@ export const PauseScreen: React.FC<PauseScreenProps> = ({ engine, onResume, onRe
             className="order-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-2xs font-mono font-bold tracking-wider uppercase mb-2 short-land:mb-0"
             style={{ color: route.bulletColor, backgroundColor: `${route.bulletColor}26`, borderColor: `${route.bulletColor}4d` }}
           >
-            <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: route.bulletColor }} />
+            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: route.bulletColor }} />
             {lineName}
           </div>
           <h2
@@ -83,17 +84,21 @@ export const PauseScreen: React.FC<PauseScreenProps> = ({ engine, onResume, onRe
         {engine.nightmare && (
           <p className="mt-1 font-mono text-2xs font-bold tracking-[0.2em] text-bad-hi">NIGHTMARE MODE</p>
         )}
-        {engine.isPractice && (
+        {engine.freePlay ? (
+          <p className="mt-1 font-mono text-2xs font-bold tracking-[0.2em] text-g-line">
+            FREE PLAY: NOTHING IS SAVED
+          </p>
+        ) : engine.isPractice ? (
           <p className="mt-1 font-mono text-2xs font-bold tracking-[0.2em] text-warn">
             PRACTICE RUN: NOTHING IS SAVED
           </p>
-        )}
+        ) : null}
 
         <div className="mt-5 short-land:mt-3 grid grid-cols-1 short-land:grid-cols-2 gap-2.5 short-land:gap-2 relative z-10">
           <button
             ref={resumeRef}
             onClick={onResume}
-            className="w-full py-3 short-land:py-2.5 px-6 rounded bg-g-line hover:bg-g-line-hi text-g-line-ink font-extrabold text-base tracking-wide transition-all shadow-lg hover:shadow-[0_0_15px_rgba(108,190,69,0.35)] active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream flex items-center justify-center gap-2"
+            className="w-full py-3 short-land:py-2 px-6 rounded bg-g-line hover:bg-g-line-hi text-g-line-ink font-extrabold text-base tracking-wide transition-all shadow-lg hover:shadow-[0_0_15px_rgba(108,190,69,0.35)] active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream flex items-center justify-center gap-2"
           >
             <Play className="w-4 h-4 fill-current" />
             Resume Ride
@@ -110,6 +115,12 @@ export const PauseScreen: React.FC<PauseScreenProps> = ({ engine, onResume, onRe
               {full ? 'Exit Full Screen' : 'Full Screen'}
             </button>
           )}
+          {onMainMenu && (
+            <button onClick={onMainMenu} className={SECONDARY}>
+              <Home className="w-4 h-4" />
+              Main Menu
+            </button>
+          )}
           {showHomeScreenTip && (
             <p data-testid="home-screen-tip" className="text-xs text-dim leading-snug text-center px-2 short-land:col-span-2">
               To play full screen on iPhone: tap Share, then <strong className="text-cream">Add to Home Screen</strong>, and open the game from there.
@@ -120,7 +131,7 @@ export const PauseScreen: React.FC<PauseScreenProps> = ({ engine, onResume, onRe
               "are you sure" step, on every ride (Williams, Oct 23). */}
           <button
             onClick={onRestart}
-            className="w-full mt-2 pt-3 short-land:mt-0 short-land:pt-2.5 py-2.5 px-6 rounded border border-transparent hover:border-bad/60 hover:bg-bad/10 active:translate-y-px text-bad-hi font-bold text-sm tracking-wide transition-colors flex items-center justify-center gap-2 relative before:absolute before:-top-1 before:left-4 before:right-4 before:border-t before:border-white/10 short-land:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-bad-hi"
+            className="w-full mt-2 pt-3 short-land:mt-0 short-land:pt-2 short-land:col-span-2 py-2.5 short-land:py-2 px-6 rounded border border-transparent hover:border-bad/60 hover:bg-bad/10 active:translate-y-px text-bad-hi font-bold text-sm tracking-wide transition-colors flex items-center justify-center gap-2 relative before:absolute before:-top-1 before:left-4 before:right-4 before:border-t before:border-white/10 short-land:before:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-bad-hi"
           >
             <RotateCcw className="w-4 h-4" />
             Restart Ride

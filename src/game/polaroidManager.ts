@@ -169,14 +169,18 @@ export class PolaroidManager {
     routeId: 'G' | 'L' | '7',
     gameTime: number,
     segIdx: number = -1,
-    stop: string = ''
+    stop: string = '',
+    opts?: { unlimitedFilm?: boolean }
   ): PolaroidPhoto | null {
-    if (this.remainingFilm <= 0) {
+    const unlimited = !!opts?.unlimitedFilm;
+    if (!unlimited && this.remainingFilm <= 0) {
       audioEngine.blip();
       return null;
     }
 
-    this.remainingFilm--;
+    if (!unlimited) {
+      this.remainingFilm--;
+    }
     this.flashActive = true;
     this.flashUntil = performance.now() + 220;
 
@@ -266,8 +270,9 @@ export class PolaroidManager {
     };
 
     this.photos.unshift(photo);
-    if (this.photos.length > 16) {
-      this.photos.pop(); // Retain most recent 16 prints
+    const maxPrints = unlimited ? 24 : 16;
+    if (this.photos.length > maxPrints) {
+      this.photos.pop(); // Bounded in-memory rolling cap
     }
 
     this.lastCapturedPhoto = photo;

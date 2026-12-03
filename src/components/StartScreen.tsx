@@ -3,7 +3,7 @@
  * Authentic NYC subway mosaic plaque and station briefing, plus the Case Files dossier.
  */
 import React from 'react';
-import { Smartphone, Keyboard, Hand, Settings as SettingsIcon, BookOpen, GraduationCap, Lock } from 'lucide-react';
+import { Smartphone, Keyboard, Hand, Settings as SettingsIcon, BookOpen, GraduationCap, Lock, TrainFront } from 'lucide-react';
 import { loadArchive, entryState, PSYCH_ENTRIES, PSYCH_IDS, PSYCH_CLASS } from '../game/psychLog';
 import { loadEvpArchive, EVP_SIGNALS } from '../game/evpManager';
 import { loadEndingsArchive, ENDING_IDS } from '../game/endings';
@@ -130,6 +130,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onFreePlay, o
 
           <div className="grid grid-cols-2 min-[420px]:flex min-[420px]:flex-wrap gap-2">
             <button onClick={onFreePlay} className={SECONDARY}>
+              <TrainFront className="w-4 h-4 text-cream/85" />
               Free Play
             </button>
             <button onClick={() => setShowLog(true)} className={SECONDARY}>

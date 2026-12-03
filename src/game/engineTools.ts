@@ -146,7 +146,7 @@ export function toggleCamera(G: GameEngine): boolean {
 
 export function takePolaroidPhoto(G: GameEngine) {
   if (!G.shutterReady) return null;
-  if (polaroidManager.remainingFilm <= 0) {
+  if (!G.freePlay && polaroidManager.remainingFilm <= 0) {
     G.setHint("Out of film.", 2.5);
   }
   const seg = G.seg;
@@ -160,6 +160,7 @@ export function takePolaroidPhoto(G: GameEngine) {
     G.GT,
     seg && G.phase === "ride" ? G.segIdx : -1,
     seg ? `${seg.stop}${seg.b ? "b" : ""}` : "",
+    { unlimitedFilm: G.freePlay },
   );
   if (!photo) return null;
   G.nextShotAt = G.GT + SHUTTER_COOLDOWN;

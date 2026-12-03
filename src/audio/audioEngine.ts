@@ -355,10 +355,67 @@ export class AudioEngine {
     this.tone(48, t + gap, len + 0.03, 0.16);
   }
 
-  public step() {
-    if (!this.ac) return;
-    const pan = (Math.random() * 2 - 1);
-    this.noiseHit(this.ac.currentTime, 0.09, 400, 1.0, 0.18, pan);
+  private stepSide = 1;
+
+  /**
+   * Surface-aware footstep: damped rubber sole on vinyl car floor vs. hollow metallic clank
+   * on the inter-car gangway steel bridge plate. Subtle alternating stereo pan.
+   */
+  public step(surface: 'car' | 'gangway' = 'car') {
+    if (!this.ac || !this.masterGain) return;
+    const t = this.ac.currentTime;
+    this.stepSide = -this.stepSide;
+    const pan = this.stepSide * (0.18 + Math.random() * 0.14);
+
+    if (surface === 'gangway') {
+      // Hollow steel bridge plate thud + metallic ring overtone
+      this.noiseHit(t, 0.075, 190 + Math.random() * 35, 1.4, 0.24, pan);
+      this.noiseHit(t + 0.006, 0.065, 960 + Math.random() * 140, 5.5, 0.16, pan);
+      this.noiseHit(t + 0.01, 0.045, 2280 + Math.random() * 260, 10, 0.065, pan);
+    } else {
+      // Damped sneaker/boot heel on speckled MTA vinyl floor + subtle grit scuff
+      this.noiseHit(t, 0.085, 290 + Math.random() * 60, 1.1, 0.17, pan);
+      this.noiseHit(t + 0.012, 0.045, 1180 + Math.random() * 220, 2.2, 0.055, pan);
+    }
+  }
+
+  /**
+   * Subtle coat/fiberglass settle sound when sitting onto or standing up from a subway bench.
+   */
+  public seatFoley(action: 'sit' | 'stand') {
+    if (!this.ac || !this.masterGain) return;
+    const t = this.ac.currentTime;
+    if (action === 'sit') {
+      // Soft fabric shift + damped hollow fiberglass bench thump
+      this.noiseHit(t, 0.14, 620, 1.4, 0.075);
+      this.noiseHit(t + 0.04, 0.11, 165, 1.2, 0.14);
+    } else {
+      // Cloth rustle + crisp sole plant onto floor
+      this.noiseHit(t, 0.12, 860, 1.6, 0.065);
+      this.noiseHit(t + 0.05, 0.075, 290, 1.2, 0.11);
+    }
+  }
+
+  /**
+   * Subtle stereo-panned distant knock on a cab partition or metal bulkhead (Cars A & C ambience).
+   */
+  public bulkheadKnock(pan: number = 0) {
+    if (!this.ac || !this.masterGain) return;
+    const t = this.ac.currentTime;
+    for (const offset of [0, 0.24]) {
+      this.noiseHit(t + offset, 0.08, 220, 2.4, 0.12, pan);
+      this.noiseHit(t + offset, 0.05, 840, 6.0, 0.045, pan);
+    }
+  }
+
+  /**
+   * Faint trailing footstep echo heard behind the player in empty adjacent cars (Cars A & C).
+   */
+  public distantFootstep(pan: number = 0) {
+    if (!this.ac || !this.masterGain) return;
+    const t = this.ac.currentTime;
+    this.noiseHit(t, 0.09, 340, 1.8, 0.075, pan);
+    this.noiseHit(t + 0.42, 0.085, 310, 1.8, 0.05, pan * 0.7);
   }
 
   /**
@@ -904,14 +961,59 @@ export class AudioEngine {
     return this.openAirLevel;
   }
 
+  private gangwayRoarGain: GainNode | null = null;
+  private gangwayRoarLevel = 0;
+
   /**
-   * Tunnel wind intensity swell when standing in or near the gangway coupling.
+   * Exterior tunnel wind and rail clatter swell when opening a gangway door or crossing
+   * between cars. Uses a lazily allocated persistent bus on `masterGain` (zero per-frame allocs).
    */
   public gangwayWind(intensity: number) {
-    if (!this.ac || !this.rumbleGain) return;
+    if (!this.ac || !this.rumbleGain || !this.masterGain) return;
+    const clamped = Math.max(0, Math.min(1, intensity));
     const now = this.ac.currentTime;
-    const targetLp = 300 + 400 * Math.max(0, Math.min(1, intensity));
-    this.lpFilter?.frequency.setTargetAtTime(targetLp, now, 0.1);
+    const targetLp = 300 + 420 * clamped;
+    this.lpFilter?.frequency.setTargetAtTime(targetLp, now, 0.12);
+
+    if (Math.abs(clamped - this.gangwayRoarLevel) < 0.01 && (clamped === 0) === (this.gangwayRoarLevel === 0)) return;
+    this.gangwayRoarLevel = clamped;
+
+    if (!this.gangwayRoarGain && clamped > 0 && this.brownBuffer && this.whiteBuffer) {
+      const ac = this.ac;
+      this.gangwayRoarGain = ac.createGain();
+      this.gangwayRoarGain.gain.value = 0;
+      this.gangwayRoarGain.connect(this.masterGain);
+
+      // Rushing tunnel air draft (low-mid brown noise)
+      const draftSrc = ac.createBufferSource();
+      draftSrc.buffer = this.brownBuffer;
+      draftSrc.loop = true;
+      const draftBp = ac.createBiquadFilter();
+      draftBp.type = 'bandpass';
+      draftBp.frequency.value = 340;
+      draftBp.Q.value = 0.7;
+      const draftG = ac.createGain();
+      draftG.gain.value = 0.75;
+      draftSrc.connect(draftBp).connect(draftG).connect(this.gangwayRoarGain);
+      draftSrc.start();
+
+      // Exterior rail roar & steel clatter hiss (bandpassed white noise)
+      const railSrc = ac.createBufferSource();
+      railSrc.buffer = this.whiteBuffer;
+      railSrc.loop = true;
+      const railBp = ac.createBiquadFilter();
+      railBp.type = 'bandpass';
+      railBp.frequency.value = 1150;
+      railBp.Q.value = 1.1;
+      const railG = ac.createGain();
+      railG.gain.value = 0.26;
+      railSrc.connect(railBp).connect(railG).connect(this.gangwayRoarGain);
+      railSrc.start();
+    }
+
+    if (this.gangwayRoarGain) {
+      this.gangwayRoarGain.gain.setTargetAtTime(clamped * 0.16, now, 0.14);
+    }
   }
 
   private noiseHit(t: number, dur: number, freq: number, q: number, gainLevel: number, pan?: number) {

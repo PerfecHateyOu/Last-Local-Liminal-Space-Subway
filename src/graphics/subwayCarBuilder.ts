@@ -7,15 +7,21 @@ import * as THREE from 'three';
 import { PassingTrain, FAR_WALL_Z } from './passingTrain';
 import { TrestleBuilder } from './trestleBuilder';
 import { ACROSS_ADS, NEAR_ADS, STOPS, AdDefinition } from '../constants';
-import { TextureGenerator, hiDpiCanvas } from './textureGenerator';
+import { ROUTE_STATION_THEMES, TextureGenerator, hiDpiCanvas } from './textureGenerator';
 import { CharacterBuilder, seededRandom } from './characterBuilder';
 import { PersonObject } from '../types';
-import { createAstraCar } from './astraCar';
+import { ASTRA_DOOR_X, createAstraCar } from './astraCar';
 import { setLedSignText as setCarBLedSignText } from './astraMaterials';
 import { createCar, type AstraCar } from './astra/car';
 import { setLedSignText as setAdjacentLedSignText } from './astra/materials';
 import type { BenchSeat } from './seatBench';
 import { LENGTH_SCALE, mountAstraShell } from './astra/fit';
+import {
+  buildCarInteriorHardware,
+  buildOperatorCab,
+  type CarHardwareHandle,
+  type OperatorCabHandle,
+} from './cabDetails';
 
 export interface TargetEntry {
   root: THREE.Object3D;
@@ -66,6 +72,10 @@ export interface StationObject {
   setName: (name: string) => void;
   /** Elevated, open-air platform (21 St on the trestle): no tiled back wall. */
   setOpenAir: (on: boolean) => void;
+  /** Apply active route's mosaic trim, column color, lamp tint, countdown board, and sign border. */
+  setRouteTheme: (routeId: 'G' | 'L' | '7') => void;
+  /** Scale decorative props for graphics quality tiers without hiding signage or structure. */
+  setDetailLevel: (level: 'low' | 'medium' | 'high') => void;
 }
 
 export class SubwayCarBuilder {
@@ -118,6 +128,9 @@ export class SubwayCarBuilder {
   public lightSegs: LightSegObject[] = [];
   public farLeaves: DoorLeaf[] = [];
   private adjacentAstraCars: AstraCar[] = [];
+  public leadCab: OperatorCabHandle | null = null;
+  public rearCab: OperatorCabHandle | null = null;
+  private hardwareHandles: CarHardwareHandle[] = [];
   public panes: WindowPaneObject[] = [];
   public acrossAds: AdObject[] = [];
   public nearAds: AdObject[] = [];
@@ -374,6 +387,20 @@ export class SubwayCarBuilder {
         this.registerTarget(doorMesh, 'gangway:rear', 'the gangway door to Car C');
       }
     });
+
+    // Car B interior hardware: doorway threshold tread plates + decorative bulkhead intercom & emergency boxes
+    const carBHardware = buildCarInteriorHardware({
+      doorXs: ASTRA_DOOR_X,
+      bulkheadXs: [
+        { x: -SubwayCarBuilder.CAR_B_END, inwardDir: 1 },
+        { x: SubwayCarBuilder.CAR_B_END, inwardDir: -1 },
+      ],
+      treadTex: this.textureGen.createDoorTreadTexture(),
+      intercomTex: this.textureGen.createIntercomTexture(),
+      emergencyTex: this.textureGen.createEmergencyBoxTexture(),
+    });
+    this.carGroup.add(carBHardware.group);
+    this.hardwareHandles.push(carBHardware);
 
     // Windows hit detection panes and decal anomalies
     const decalSticker = this.textureGen.createDecalTexture('sticker');
@@ -652,16 +679,40 @@ export class SubwayCarBuilder {
   }
 
   private buildTunnel() {
-    const mTunnelWall = new THREE.MeshLambertMaterial({ color: 0x181a18 });
+    const tunnelWallTex = this.textureGen.createTunnelWallTexture();
+    const mTunnelWall = new THREE.MeshLambertMaterial({ color: 0xffffff, map: tunnelWallTex });
     const mTunnelColumn = new THREE.MeshLambertMaterial({ color: 0x242724 });
+    const mTunnelConduit = new THREE.MeshLambertMaterial({ color: 0x161918 });
+    const mThirdRail = new THREE.MeshLambertMaterial({ color: 0x2a2722 });
     const mTunnelLight = new THREE.MeshBasicMaterial({ color: 0xffd896 });
 
+    const conduitGeo = new THREE.BoxGeometry(400, 0.06, 0.06);
+    const thirdRailGeo = new THREE.BoxGeometry(400, 0.08, 0.14);
+
     [-1, 1].forEach((s) => {
+      // Group the tunnel wall with its longitudinal cable conduits & trackside third-rail cover
+      // so the entire tunnel structure shifts cleanly behind the trestle mouth together.
+      const wallGroup = new THREE.Group();
+      const wallZ = s > 0 ? FAR_WALL_Z : -2.55;
       const wall = new THREE.Mesh(new THREE.BoxGeometry(400, 3.4, 0.1), mTunnelWall);
-      // The far side (+z, behind your seat) is wide enough for a second track: see passingTrain.ts.
-      wall.position.set(0, 1.1, s > 0 ? FAR_WALL_Z : -2.55);
-      this.tunnelGroup.add(wall);
-      this.tunnelWalls.push(wall);
+      wall.position.set(0, 1.1, wallZ);
+      wallGroup.add(wall);
+
+      // Longitudinal high-voltage cable conduit runs along the tunnel wall
+      const inward = s > 0 ? -0.08 : 0.08;
+      for (const cy of [0.68, 2.18]) {
+        const conduit = new THREE.Mesh(conduitGeo, mTunnelConduit);
+        conduit.position.set(0, cy, wallZ + inward);
+        wallGroup.add(conduit);
+      }
+
+      // Trackside wooden/steel third-rail protection board near track level
+      const thirdRail = new THREE.Mesh(thirdRailGeo, mThirdRail);
+      thirdRail.position.set(0, 0.06, s * 2.02);
+      wallGroup.add(thirdRail);
+
+      this.tunnelGroup.add(wallGroup);
+      this.tunnelWalls.push(wallGroup as unknown as THREE.Mesh);
 
       // Tunnel incandescent lights
       for (let i = 0; i < 12; i++) {
@@ -698,6 +749,9 @@ export class SubwayCarBuilder {
     const g = new THREE.Group();
     this.worldGroup.add(g);
 
+    let activeRouteId: 'G' | 'L' | '7' = 'G';
+    const theme = ROUTE_STATION_THEMES[activeRouteId];
+
     // Platform tiled wall
     const tileTex = this.textureGen.createStationTileTexture(72, 5);
     const tileMat = new THREE.MeshLambertMaterial({ map: tileTex, emissive: 0x22211c });
@@ -705,43 +759,133 @@ export class SubwayCarBuilder {
     wall.position.set(0, 1.3, -2.28);
     g.add(wall);
 
-    // Decorative G-line green mosaic trim band
-    const greenTrim = new THREE.Mesh(new THREE.BoxGeometry(44, 0.16, 0.02), new THREE.MeshLambertMaterial({ color: 0x3f7a52, emissive: 0x0c1a10 }));
-    greenTrim.position.set(0, 2.3, -2.225);
-    g.add(greenTrim);
+    // Route-themed ceramic mosaic trim frieze band
+    const mosaicTrimMat = new THREE.MeshLambertMaterial({
+      color: 0xffffff,
+      map: this.textureGen.createStationMosaicBandTexture(activeRouteId),
+      emissive: theme.trimEmissiveHex,
+    });
+    const mosaicTrim = new THREE.Mesh(new THREE.BoxGeometry(44, 0.2, 0.02), mosaicTrimMat);
+    mosaicTrim.position.set(0, 2.3, -2.222);
+    g.add(mosaicTrim);
 
     // Platform concrete floor
-    const platform = new THREE.Mesh(new THREE.BoxGeometry(44, 0.14, 0.8), new THREE.MeshLambertMaterial({ color: 0x8d8a82 }));
+    const platform = new THREE.Mesh(new THREE.BoxGeometry(44, 0.14, 0.85), new THREE.MeshLambertMaterial({ color: 0x8d8a82 }));
     platform.position.set(0, -0.07, -1.95);
     g.add(platform);
 
-    // Yellow platform safety edge line
-    const yellowEdge = new THREE.Mesh(new THREE.BoxGeometry(44, 0.01, 0.12), new THREE.MeshLambertMaterial({ color: 0xe3c341, emissive: 0x332a08 }));
-    yellowEdge.position.set(0, 0.005, -1.62);
+    // Yellow platform tactile safety edge line
+    const tactileTex = this.textureGen.createTactileStripTexture();
+    tactileTex.repeat.set(36, 1);
+    const yellowEdge = new THREE.Mesh(
+      new THREE.BoxGeometry(44, 0.012, 0.14),
+      new THREE.MeshLambertMaterial({ color: 0xe3c341, map: tactileTex, emissive: 0x2d2406 })
+    );
+    yellowEdge.position.set(0, 0.006, -1.61);
     g.add(yellowEdge);
 
-    // Structural steel I-beam columns
-    const colMat = new THREE.MeshLambertMaterial({ color: 0x2d4838 });
+    // Structural steel I-beam columns (recolored dynamically per route)
+    const colMat = new THREE.MeshLambertMaterial({ color: theme.columnHex });
+    const colGeo = new THREE.BoxGeometry(0.18, 3.0, 0.18);
+    const colBaseGeo = new THREE.BoxGeometry(0.24, 0.18, 0.24);
     for (let x = -20; x <= 20; x += 5) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.0, 0.18), colMat);
+      const col = new THREE.Mesh(colGeo, colMat);
       col.position.set(x, 1.5, -1.9);
       g.add(col);
+      const base = new THREE.Mesh(colBaseGeo, colMat);
+      base.position.set(x, 0.09, -1.9);
+      g.add(base);
     }
 
-    // Station name tablets
-    const { texture: signTex, canvas: signCanvas } = this.textureGen.createStationSignTexture(STOPS[1]);
+    // Station name tablets (border repainted dynamically per route)
+    const { texture: signTex, canvas: signCanvas } = this.textureGen.createStationSignTexture(STOPS[1], activeRouteId);
+    const signGeo = new THREE.PlaneGeometry(1.6, 0.35);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
     for (let x = -15; x <= 15; x += 10) {
-      const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.35), new THREE.MeshBasicMaterial({ map: signTex }));
+      const signMesh = new THREE.Mesh(signGeo, signMat);
       signMesh.position.set(x + 2.5, 1.75, -2.2);
       g.add(signMesh);
     }
 
-    // Station ceiling lamps
-    const stationLightMat = new THREE.MeshBasicMaterial({ color: 0xfff5e0 });
+    // Station ceiling lamps (tinted per route)
+    const stationLightMat = new THREE.MeshBasicMaterial({ color: theme.lampHex });
+    const lampGeo = new THREE.BoxGeometry(1.2, 0.05, 0.12);
     for (let x = -20; x <= 20; x += 4) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.05, 0.12), stationLightMat);
+      const lamp = new THREE.Mesh(lampGeo, stationLightMat);
       lamp.position.set(x, 2.8, -1.95);
       g.add(lamp);
+    }
+
+    // Decorative platform props (benches, trash receptacles, EXIT signs, overhead LED countdown boards)
+    const propsGroup = new THREE.Group();
+    propsGroup.name = 'station-props';
+    g.add(propsGroup);
+
+    const woodMat = new THREE.MeshLambertMaterial({ color: 0x5d432c });
+    const ironMat = new THREE.MeshLambertMaterial({ color: 0x262928 });
+    const binMat = new THREE.MeshLambertMaterial({ color: 0x393d3b });
+    const benchSeatGeo = new THREE.BoxGeometry(1.8, 0.06, 0.32);
+    const benchBackGeo = new THREE.BoxGeometry(1.8, 0.32, 0.05);
+    const benchLegGeo = new THREE.BoxGeometry(0.06, 0.44, 0.3);
+
+    for (const bx of [-12, 0, 12]) {
+      const bench = new THREE.Group();
+      const seat = new THREE.Mesh(benchSeatGeo, woodMat);
+      seat.position.set(0, 0.44, 0);
+      const back = new THREE.Mesh(benchBackGeo, woodMat);
+      back.position.set(0, 0.68, -0.14);
+      const legL = new THREE.Mesh(benchLegGeo, ironMat);
+      legL.position.set(-0.78, 0.22, 0);
+      const legR = new THREE.Mesh(benchLegGeo, ironMat);
+      legR.position.set(0.78, 0.22, 0);
+      bench.add(seat, back, legL, legR);
+      bench.position.set(bx, 0, -2.07);
+      propsGroup.add(bench);
+    }
+
+    // Cylindrical NYC subway trash receptacles
+    const binGeo = new THREE.CylinderGeometry(0.16, 0.14, 0.72, 10);
+    const binRimGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.05, 10);
+    for (const tx of [-6, 6, 16]) {
+      const bin = new THREE.Mesh(binGeo, binMat);
+      bin.position.set(tx, 0.36, -2.08);
+      const rim = new THREE.Mesh(binRimGeo, ironMat);
+      rim.position.set(tx, 0.73, -2.08);
+      propsGroup.add(bin, rim);
+    }
+
+    // Hanging overhead EXIT signs
+    const exitTex = this.textureGen.createStationExitSignTexture();
+    const exitFaceMat = new THREE.MeshBasicMaterial({ map: exitTex });
+    const exitBoxGeo = new THREE.BoxGeometry(1.16, 0.32, 0.07);
+    const exitFaceGeo = new THREE.PlaneGeometry(1.12, 0.28);
+    const hangerGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.34, 6);
+    for (const ex of [-9, 9]) {
+      const housing = new THREE.Mesh(exitBoxGeo, ironMat);
+      housing.position.set(ex, 2.52, -1.96);
+      const face = new THREE.Mesh(exitFaceGeo, exitFaceMat);
+      face.position.set(ex, 2.52, -1.92);
+      const rodL = new THREE.Mesh(hangerGeo, ironMat);
+      rodL.position.set(ex - 0.42, 2.75, -1.96);
+      const rodR = new THREE.Mesh(hangerGeo, ironMat);
+      rodR.position.set(ex + 0.42, 2.75, -1.96);
+      propsGroup.add(housing, face, rodL, rodR);
+    }
+
+    // Hanging overhead LED countdown displays (route-aware, emissive texture, zero dynamic lights)
+    const countdownFaceMat = new THREE.MeshBasicMaterial({
+      map: this.textureGen.createCountdownClockTexture(activeRouteId),
+    });
+    const clockBoxGeo = new THREE.BoxGeometry(1.36, 0.42, 0.1);
+    const clockFaceGeo = new THREE.PlaneGeometry(1.28, 0.36);
+    for (const cx of [-3, 14]) {
+      const box = new THREE.Mesh(clockBoxGeo, ironMat);
+      box.position.set(cx, 2.5, -1.92);
+      const face = new THREE.Mesh(clockFaceGeo, countdownFaceMat);
+      face.position.set(cx, 2.5, -1.865);
+      const rod = new THREE.Mesh(hangerGeo, ironMat);
+      rod.position.set(cx, 2.78, -1.92);
+      propsGroup.add(box, face, rod);
     }
 
     // Platform commuter shadow silhouettes (eerie PS1 ambient commuter figures standing quietly)
@@ -781,12 +925,31 @@ export class SubwayCarBuilder {
       name: '',
       setName: (name: string) => {
         stationObj.name = name;
-        this.textureGen.drawStationSign(signCanvas.getContext('2d')!, name);
+        this.textureGen.drawStationSign(signCanvas.getContext('2d')!, name, activeRouteId);
         signTex.needsUpdate = true;
       },
       setOpenAir: (on: boolean) => {
         wall.visible = !on;
-        greenTrim.visible = !on;
+        mosaicTrim.visible = !on;
+      },
+      setRouteTheme: (routeId: 'G' | 'L' | '7') => {
+        if (activeRouteId === routeId) return;
+        activeRouteId = routeId;
+        const nextTheme = ROUTE_STATION_THEMES[routeId] ?? ROUTE_STATION_THEMES.G;
+        mosaicTrimMat.map = this.textureGen.createStationMosaicBandTexture(routeId);
+        mosaicTrimMat.emissive.setHex(nextTheme.trimEmissiveHex);
+        mosaicTrimMat.needsUpdate = true;
+        colMat.color.setHex(nextTheme.columnHex);
+        stationLightMat.color.setHex(nextTheme.lampHex);
+        countdownFaceMat.map = this.textureGen.createCountdownClockTexture(routeId);
+        countdownFaceMat.needsUpdate = true;
+        if (stationObj.name) {
+          this.textureGen.drawStationSign(signCanvas.getContext('2d')!, stationObj.name, routeId);
+          signTex.needsUpdate = true;
+        }
+      },
+      setDetailLevel: (level: 'low' | 'medium' | 'high') => {
+        propsGroup.visible = level !== 'low';
       },
     };
 
@@ -802,8 +965,12 @@ export class SubwayCarBuilder {
     this.carAGroup.position.x = -SubwayCarBuilder.ADJACENT_SHIFT;
     this.carCGroup.position.x = SubwayCarBuilder.ADJACENT_SHIFT;
 
-    const mWall = new THREE.MeshLambertMaterial({ color: 0xc9ccc4 });
-    const mDark = new THREE.MeshBasicMaterial({ color: 0x060809 });
+    const brushedTex = this.textureGen.createBrushedSteelTexture();
+    const consoleTex = this.textureGen.createCabConsoleTexture();
+    const signTex = this.textureGen.createCabSignTexture();
+    const intercomTex = this.textureGen.createIntercomTexture();
+    const emergencyTex = this.textureGen.createEmergencyBoxTexture();
+    const treadTex = this.textureGen.createDoorTreadTexture();
 
     // Car A lights (local [-25.5..-13.5] -> world [-28.4..-16.4])
     [-25.5, -21.5, -17.5, -13.5].forEach((x) => {
@@ -813,12 +980,26 @@ export class SubwayCarBuilder {
       this.carLights.push(pl);
     });
 
-    // Car A Lead Cab Bulkhead (local x = -28.5 -> world x = -31.4)
-    const cabWallA = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.46, 3.06), mWall);
-    cabWallA.position.set(-28.5, 1.2, 0);
-    const cabDoorA = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.8, 0.8), mDark);
-    cabDoorA.position.set(-28.5, 1.0, 0);
-    this.carAGroup.add(cabWallA, cabDoorA);
+    // Car A Lead Operator Cab (local x = -28.5 -> world x = -31.4)
+    this.leadCab = buildOperatorCab({
+      side: 'lead',
+      x: -28.5,
+      brushedTex,
+      consoleTex,
+      signTex,
+      intercomTex,
+    });
+    this.carAGroup.add(this.leadCab.group);
+
+    const carAHardware = buildCarInteriorHardware({
+      doorXs: ASTRA_DOOR_X.map((dx) => -19.5 + dx * LENGTH_SCALE),
+      bulkheadXs: [{ x: -10.55, inwardDir: -1 }],
+      treadTex,
+      intercomTex,
+      emergencyTex,
+    });
+    this.carAGroup.add(carAHardware.group);
+    this.hardwareHandles.push(carAHardware);
 
     // Car A Passengers
     const pa1 = this.charBuilder.createPerson({
@@ -860,12 +1041,26 @@ export class SubwayCarBuilder {
       this.carLights.push(pl);
     });
 
-    // Car C Rear Cab Bulkhead (local x = +28.5 -> world x = +31.4)
-    const cabWallC = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.46, 3.06), mWall);
-    cabWallC.position.set(28.5, 1.2, 0);
-    const cabDoorC = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.8, 0.8), mDark);
-    cabDoorC.position.set(28.5, 1.0, 0);
-    this.carCGroup.add(cabWallC, cabDoorC);
+    // Car C Rear Operator Cab (local x = +28.5 -> world x = +31.4)
+    this.rearCab = buildOperatorCab({
+      side: 'rear',
+      x: 28.5,
+      brushedTex,
+      consoleTex,
+      signTex,
+      intercomTex,
+    });
+    this.carCGroup.add(this.rearCab.group);
+
+    const carCHardware = buildCarInteriorHardware({
+      doorXs: ASTRA_DOOR_X.map((dx) => 19.5 + dx * LENGTH_SCALE),
+      bulkheadXs: [{ x: 10.55, inwardDir: 1 }],
+      treadTex,
+      intercomTex,
+      emergencyTex,
+    });
+    this.carCGroup.add(carCHardware.group);
+    this.hardwareHandles.push(carCHardware);
 
     // Car C Passengers
     const pc1 = this.charBuilder.createPerson({
@@ -906,7 +1101,10 @@ export class SubwayCarBuilder {
    * Builds the inter-car gangways connecting Car A to Car B, and Car B to Car C
    */
   private buildGangways() {
-    const mTreadplate = new THREE.MeshLambertMaterial({ color: 0x444648 });
+    const mTreadplate = new THREE.MeshLambertMaterial({
+      color: 0x626668,
+      map: this.textureGen.createDoorTreadTexture(),
+    });
     const mBellows = new THREE.MeshLambertMaterial({ color: 0x161819 });
     const mChain = new THREE.MeshPhongMaterial({ color: 0x999a9c, shininess: 70, specular: 0x808280 });
 
@@ -985,6 +1183,45 @@ export class SubwayCarBuilder {
     this.ledSignText = text;
     setCarBLedSignText(text);
     setAdjacentLedSignText(text);
+  }
+
+  /** Scale decorative exterior props and cab headlight cones without changing gameplay cues or anomalies. */
+  public applyGraphicsQuality(quality: 'low' | 'medium' | 'high') {
+    this.stA?.setDetailLevel(quality);
+    this.stB?.setDetailLevel(quality);
+    if (this.leadCab) {
+      for (const cone of this.leadCab.headlightCones) {
+        cone.visible = quality !== 'low';
+      }
+    }
+  }
+
+  /** Dispose all textures, geometries, and materials created by the subway scene builder. */
+  public dispose() {
+    this.leadCab?.dispose();
+    this.leadCab = null;
+    this.rearCab?.dispose();
+    this.rearCab = null;
+    this.hardwareHandles.forEach((h) => h.dispose());
+    this.hardwareHandles = [];
+    this.passingTrain?.dispose();
+    this.adjacentAstraCars = [];
+
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+    this.worldGroup.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) geos.add(mesh.geometry);
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach((m) => mats.add(m));
+      } else if (mesh.material) {
+        mats.add(mesh.material);
+      }
+    });
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+    this.textureGen.dispose();
+    this.scene.remove(this.worldGroup);
   }
 
   public getAllPassengers(): PersonObject[] {

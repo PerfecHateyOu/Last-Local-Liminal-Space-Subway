@@ -59,6 +59,8 @@ import * as engineTools from './engineTools';
 import * as engineTrial from './engineTrial';
 import { buildCutscene, CutsceneAction, CutsceneBeat, CutsceneId, CutscenePlayer } from './cutscenes';
 import { ledSignText } from '../ui/ledSignModel';
+import { advanceStepCadence, computeGangwayRoar, dampSeatEase, floorSurfaceAt } from './movementFeel';
+import { AmbientCarHorrorController, type AmbientCarCallbacks } from './ambientCarHorror';
 export { SHUTTER_COOLDOWN } from './engineTools';
 
 /** Foggy sodium-vapor night fog colour on the open trestle. */
@@ -125,6 +127,18 @@ export class GameEngine {
   public squealedThisBrake: boolean = false;
   /** Passenger lean and habits (src/game/carLife.ts). */
   public readonly life = carLife;
+  /** Isolated ambient horror controller for Cars A & C (Story Mode only). */
+  public readonly ambientHorror = new AmbientCarHorrorController();
+  private carATubeIndices: number[] = [];
+  private carCTubeIndices: number[] = [];
+  private readonly ambientCallbacks: AmbientCarCallbacks = {
+    setCabShadow: (car, visible) => {
+      const cab = car === 0 ? this.carBuilder.leadCab : this.carBuilder.rearCab;
+      if (cab) cab.shadowFigure.visible = visible;
+    },
+    playBulkheadKnock: (pan) => audioEngine.bulkheadKnock(pan),
+    playDistantFootstep: (pan) => audioEngine.distantFootstep(pan),
+  };
   public bandStop: number = 1;
 
   // Multi-Car Consist & Player Movement
@@ -141,6 +155,9 @@ export class GameEngine {
   public isCrossingGangway: boolean = false;
   public nearGangwayDoor: 'front' | 'rear' | null = null;
   public stepTimer: number = 0;
+  public stepAccum: number = 0;
+  /** Render-only camera damping offset for smooth sit/stand transitions without breaking synchronous eyePos contracts. */
+  public seatEaseOffset = { x: 0, y: 0, z: 0 };
 
   // Sanity & Suspicion
   public san: number = 100;
@@ -274,6 +291,12 @@ export class GameEngine {
   /** Nightmare mode (see NIGHTMARE in constants.ts). Chosen on the start screen; kept across rides. */
   public nightmare = false;
   public freePlay = false;
+  /** Free Play: hold steady cruise speed without advancing toward braking. */
+  public freePlayCruiseHold = false;
+  /** Free Play: scenic viaduct/trestle vista override (restores tunnel cleanly when toggled off). */
+  public freePlayTrestleOverride = false;
+  /** Free Play: hide HUD & control dock for clean viewing/photography (H key). */
+  public freePlayHudHidden = false;
   /**
    * The chapter the ride starts from (the start screen's "Start from"). Chapter I is a full ride;
    * II and III are practice runs that save nothing (see practice.ts). Kept across rides.
@@ -363,6 +386,12 @@ export class GameEngine {
 
     this.carBuilder = new SubwayCarBuilder(scene);
     this.carBuilder.buildScene();
+    this.carATubeIndices = this.carBuilder.lightSegs
+      .map((l, i) => (l.tid.startsWith('light:a') ? i : -1))
+      .filter((i) => i >= 0);
+    this.carCTubeIndices = this.carBuilder.lightSegs
+      .map((l, i) => (l.tid.startsWith('light:c') ? i : -1))
+      .filter((i) => i >= 0);
     this.trialBuilder = new TrialBuilder(scene);
     this.anomalyMgr = new AnomalyManager(this.carBuilder);
 
@@ -382,6 +411,8 @@ export class GameEngine {
     const seg = this.seg;
     const from = seg ? (this.segIdx > 0 ? SEGS[this.segIdx - 1].stop : 1) : 1;
     const to = seg ? seg.stop : 2;
+    cb.stA.setRouteTheme(routeManager.routeId);
+    cb.stB.setRouteTheme(routeManager.routeId);
     cb.stA.setName(routeManager.getStopName(from));
     cb.stB.setName(routeManager.getStopName(to));
     // A chapter card still showing names the stretch's stations: follow the line too.
@@ -517,6 +548,7 @@ export class GameEngine {
     if (this.paused || this.phase === 'menu' || this.phase === 'end') return;
     evp.setRecording(false);
     this.stopTape();
+    this.ambientHorror.clearActive(this.ambientCallbacks);
     this.paused = true;
     this.interruptInputs();
     this.notifyUI();
@@ -556,6 +588,10 @@ export class GameEngine {
 
   public newGame() {
     this.earlyArrivalCue.reset();
+    this.ambientHorror.reset(this.ambientCallbacks);
+    this.freePlayCruiseHold = false;
+    this.freePlayTrestleOverride = false;
+    this.freePlayHudHidden = false;
     this.Q = [];
     this.GT = 0;
     this.phase = 'intro';
@@ -598,6 +634,10 @@ export class GameEngine {
     this.isCrossingGangway = false;
     this.nearGangwayDoor = null;
     this.stepTimer = 0;
+    this.stepAccum = 0;
+    this.seatEaseOffset.x = 0;
+    this.seatEaseOffset.y = 0;
+    this.seatEaseOffset.z = 0;
     this.gazeTid = null;
     this.dwell = 0;
     this.dwellReacted = false;
@@ -2048,9 +2088,20 @@ export class GameEngine {
     let pos = this.odo;
 
     if (this.phase === 'ride' && seg) {
-      this.ts += dt;
-      speed = this.segVel(seg, this.ts);
-      pos = this.odo + this.segPos(seg, this.ts);
+      if (this.freePlay && this.freePlayCruiseHold && this.ts >= TA) {
+        speed = this.topSpeed;
+        const drift = speed * dt;
+        this.odo += drift;
+        this.carBuilder.stA.baseX += drift;
+        this.carBuilder.stB.baseX += drift;
+        if (Number.isFinite(this.trestleExitAt)) this.trestleExitAt += drift;
+        if (this.trestleEnterAt !== null) this.trestleEnterAt += drift;
+        pos = this.odo + this.segPos(seg, this.ts);
+      } else {
+        this.ts += dt;
+        speed = this.segVel(seg, this.ts);
+        pos = this.odo + this.segPos(seg, this.ts);
+      }
     } else if (seg && this.phase !== 'intro') {
       pos = this.odo + this.segDist(seg);
     }
@@ -2247,14 +2298,17 @@ export class GameEngine {
         const keptMaxZ = aisleHalfWidth(nextX);
         nextZ = Math.max(-keptMaxZ, Math.min(keptMaxZ, kept.z));
 
+        const prevX = this.eyePos.x;
+        const prevZ = this.eyePos.z;
         this.eyePos.x = nextX;
         this.eyePos.z = nextZ;
 
-        // Footsteps
-        this.stepTimer -= dt;
-        if (this.stepTimer <= 0) {
-          audioEngine.step();
-          this.stepTimer = 0.44;
+        // Displacement-gated, surface-aware footsteps (no steps when blocked against a door/wall/passenger)
+        const moved = Math.hypot(nextX - prevX, nextZ - prevZ);
+        const cadence = advanceStepCadence(moved, this.stepAccum);
+        this.stepAccum = cadence.nextAccum;
+        if (cadence.triggered) {
+          audioEngine.step(floorSurfaceAt(nextX, carEnd));
         }
       }
 
@@ -2278,8 +2332,18 @@ export class GameEngine {
       }
 
       this.isCrossingGangway = (this.eyePos.x >= -(end + 1.7) && this.eyePos.x <= -(end - 0.2)) || (this.eyePos.x >= end - 0.2 && this.eyePos.x <= end + 1.7);
-      audioEngine.gangwayWind(this.isCrossingGangway ? 1.0 : (this.nearGangwayDoor ? 0.4 : 0.0));
+      const roar = computeGangwayRoar({
+        isCrossing: this.isCrossingGangway,
+        nearDoor: this.nearGangwayDoor,
+        frontDoorOpen: this.carBuilder.gangwayDoors.frontAngle > 0.3,
+        rearDoorOpen: Math.abs(this.carBuilder.gangwayDoors.rearAngle) > 0.3,
+        speedRatio: this.speed / Math.max(1, this.topSpeed),
+      });
+      audioEngine.gangwayWind(roar);
     }
+
+    // Smooth render-only seating transition (automatically instant under Reduced Screen Effects)
+    dampSeatEase(this.seatEaseOffset, dt, settings.effectsReduced());
 
     // Train physical bounce, motion shake, and breathing
     const breathe = this.tier >= 2 ? Math.sin(this.GT * 0.5) * 0.01 * (this.tier - 1) : 0;
@@ -2288,9 +2352,9 @@ export class GameEngine {
         ? Math.sin(this.GT * 1.8) * 0.016 * this.trestleOutside + Math.cos(this.GT * 2.7) * 0.012 * this.trestleOutside
         : 0;
     this.camera.position.set(
-      this.eyePos.x + totalShakeX + windSway * 0.15,
-      this.eyePos.y + totalShakeY + gentleBobY,
-      this.eyePos.z + totalShakeZ
+      this.eyePos.x + this.seatEaseOffset.x + totalShakeX + windSway * 0.15,
+      this.eyePos.y + this.seatEaseOffset.y + totalShakeY + gentleBobY,
+      this.eyePos.z + this.seatEaseOffset.z + totalShakeZ
     );
     this.camera.rotation.set(
       this.pitch + pitchJerk,
@@ -2363,6 +2427,28 @@ export class GameEngine {
       reduced: settings.effectsReduced(),
       ...this.lifeRoles(),
     });
+
+    // Isolated atmospheric horror encounters in Cars A & C (strictly observational, Story Mode ride only)
+    const nearArrival = !!this.seg && this.ts > this.segLen(this.seg) - TD - 8;
+    this.ambientHorror.update(
+      {
+        dt,
+        gt: this.GT,
+        phase: this.phase,
+        freePlay: this.freePlay,
+        tutorialActive: !!this.tutorial,
+        cutsceneActive: this.cutsceneActive,
+        paused: this.paused,
+        currentCarIndex: this.currentCarIndex,
+        eyeX: this.eyePos.x,
+        tier: this.tier,
+        reducedEffects: settings.effectsReduced(),
+        nearArrival,
+        carATubeIndices: this.carATubeIndices,
+        carCTubeIndices: this.carCTubeIndices,
+      },
+      this.ambientCallbacks,
+    );
 
     const watcher = this.carBuilder.parents.find((p) => p.facing);
 
@@ -2666,6 +2752,7 @@ export class GameEngine {
    * the trestle positions? Ahead is toward Car A (world x = FORWARD_X * d).
    */
   private inTunnelAt(d: number, pos: number): boolean {
+    if (this.freePlay && this.freePlayTrestleOverride) return false;
     return d <= this.trestleExitAt - pos || (this.trestleEnterAt !== null && d >= this.trestleEnterAt - pos);
   }
 
@@ -2673,6 +2760,7 @@ export class GameEngine {
     const cb = this.carBuilder;
     const L = cb.tunnelLength;
     const best = [1e9, 1e9];
+    const forcedTrestle = this.freePlay && this.freePlayTrestleOverride;
 
     // The world streams past toward Car C: a point d metres ahead sits at world x = FORWARD_X * d.
     // Tunnel walls end at the mouth: slide them so the open stretch has none.
@@ -2681,7 +2769,10 @@ export class GameEngine {
       : this.trestleEnterAt !== null
       ? FORWARD_X * (this.trestleEnterAt - pos + 200)
       : 0;
-    cb.tunnelWalls.forEach((w) => (w.position.x = wallX));
+    cb.tunnelWalls.forEach((w) => {
+      w.visible = !forcedTrestle;
+      w.position.x = wallX;
+    });
 
     // How much of the 57 m consist is outside, and whether open air is in view at all.
     let out = 0;
@@ -2740,7 +2831,10 @@ export class GameEngine {
     cb.carLights.forEach((l) => (l.intensity = 0.55 * k * (1 - this.tier * 0.08)));
     cb.hemiLight.intensity = off ? 0.05 : 0.65 * (0.55 + 0.45 * k) * (1 - this.tier * 0.07);
     const tube = this.tubeFlicker && this.GT < this.tubeFlicker.until ? this.tubeFlicker.i : -1;
-    cb.lightSegs.forEach((l, i) => (l.m.visible = !off && i !== tube && !(this.GT < (this.bulbOut[i] ?? -1))));
+    const ambientTube = this.ambientHorror.stutterTubeIndex;
+    cb.lightSegs.forEach(
+      (l, i) => (l.m.visible = !off && i !== tube && i !== ambientTube && !(this.GT < (this.bulbOut[i] ?? -1))),
+    );
   }
 
   /**
@@ -2864,9 +2958,20 @@ export class GameEngine {
 
   private standUp() {
     if (this.standingEyeHeight === null) return;
+    const prevX = this.eyePos.x;
+    const prevY = this.eyePos.y;
+    const prevZ = this.eyePos.z;
     this.eyePos.y = this.standingEyeHeight;
     this.eyePos.z = Math.sign(this.eyePos.z) * 0.58;
     this.standingEyeHeight = null;
+    if (settings.effectsReduced()) {
+      this.seatEaseOffset.x = this.seatEaseOffset.y = this.seatEaseOffset.z = 0;
+    } else {
+      this.seatEaseOffset.x = prevX - this.eyePos.x;
+      this.seatEaseOffset.y = prevY - this.eyePos.y;
+      this.seatEaseOffset.z = prevZ - this.eyePos.z;
+    }
+    audioEngine.seatFoley('stand');
     this.notifyUI();
   }
 
@@ -2879,10 +2984,22 @@ export class GameEngine {
     }
     const seat = this.seatInView;
     if (!seat) return false;
+    const prevX = this.eyePos.x;
+    const prevY = this.eyePos.y;
+    const prevZ = this.eyePos.z;
     this.standingEyeHeight = this.eyePos.y;
     this.eyePos.set(seat.center.x, 1.08, seat.center.z);
+    if (settings.effectsReduced()) {
+      this.seatEaseOffset.x = this.seatEaseOffset.y = this.seatEaseOffset.z = 0;
+    } else {
+      this.seatEaseOffset.x = prevX - this.eyePos.x;
+      this.seatEaseOffset.y = prevY - this.eyePos.y;
+      this.seatEaseOffset.z = prevZ - this.eyePos.z;
+    }
     this.seatInView = null;
     this.moveFwd = this.moveRight = this.walkVelFwd = this.walkVelRight = 0;
+    this.stepAccum = 0;
+    audioEngine.seatFoley('sit');
     this.notifyUI();
     return true;
   }
@@ -2921,5 +3038,75 @@ export class GameEngine {
 
   public takePolaroidPhoto() {
     return engineTools.takePolaroidPhoto(this);
+  }
+
+  /**
+   * Free Play: jump cleanly to any non-false stop (2..N) on the active route.
+   * No-op outside Free Play so Story Mode progression remains strictly protected.
+   */
+  public freePlayJumpToStop(stopNumber: number): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    const idx = SEGS.findIndex((s) => !s.b && s.stop === stopNumber);
+    if (idx < 0) return false;
+    this.Q = [];
+    this.freePlayCruiseHold = false;
+    this.doorTarget = 0;
+    this.doorOpen = 0;
+    this.startSegment(idx);
+    if (this.freePlayTrestleOverride) {
+      this.carBuilder.stA.setOpenAir(true);
+      this.carBuilder.stB.setOpenAir(true);
+    }
+    this.setHint(`Jumping toward ${routeManager.getStopName(stopNumber)}.`, 2.5);
+    this.notifyUI();
+    return true;
+  }
+
+  /** Free Play: hold steady cruising speed or resume normal station progression. */
+  public toggleFreePlayCruiseHold(): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayCruiseHold = !this.freePlayCruiseHold;
+    if (this.freePlayCruiseHold && this.phase === 'stop') {
+      // If currently stopped at a station, depart smoothly into the next stretch and hold cruise
+      const nextIdx = this.segIdx + 1 < SEGS.length ? this.segIdx + 1 : 0;
+      const targetIdx = SEGS[nextIdx]?.b && nextIdx + 1 < SEGS.length ? nextIdx + 1 : nextIdx;
+      this.Q = [];
+      this.doorTarget = 0;
+      this.startSegment(targetIdx);
+      this.ts = TA + 1;
+    } else if (this.freePlayCruiseHold && this.phase === 'ride' && this.seg) {
+      const maxCruiseTs = TA + Math.max(1, this.cruiseOf(this.seg) - 2);
+      if (this.ts < TA) this.ts = TA;
+      if (this.ts > maxCruiseTs) this.ts = maxCruiseTs;
+    }
+    this.setHint(this.freePlayCruiseHold ? 'Cruise hold active — endless ride.' : 'Resumed station schedule.', 2.2);
+    this.notifyUI();
+    return this.freePlayCruiseHold;
+  }
+
+  /** Free Play: toggle scenic elevated trestle vista, cleanly restoring tunnel state when turned off. */
+  public toggleFreePlayTrestle(): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayTrestleOverride = !this.freePlayTrestleOverride;
+    const onG = routeManager.routeId === 'G';
+    const seg = this.seg;
+    const naturalA = onG && !!seg && seg.stop === 13;
+    const naturalB = onG && !!seg && seg.stop === 12 && !seg.b;
+    this.carBuilder.stA.setOpenAir(this.freePlayTrestleOverride || naturalA);
+    this.carBuilder.stB.setOpenAir(this.freePlayTrestleOverride || naturalB);
+    this.setHint(
+      this.freePlayTrestleOverride ? 'Scenic trestle vista enabled.' : 'Returned to subterranean tunnel.',
+      2.2,
+    );
+    this.notifyUI();
+    return this.freePlayTrestleOverride;
+  }
+
+  /** Free Play: toggle HUD & dock visibility for uncluttered viewing/photos (H key). */
+  public toggleFreePlayHud(): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayHudHidden = !this.freePlayHudHidden;
+    this.notifyUI();
+    return this.freePlayHudHidden;
   }
 }
