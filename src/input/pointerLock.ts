@@ -192,14 +192,20 @@ export class PointerLock {
   }
 
   /**
-   * True once per `lock()`: the first locked pointermove is the cursor warp that comes
-   * with engaging the lock, not the player looking. Callers swallow that one move.
+   * True once per `lock()` when the first locked pointermove is the cursor warp that
+   * comes with engaging the lock, not the player looking. The warp moves the cursor
+   * to the element's center, so it arrives as one large movement (observed: 166px);
+   * a genuine first look movement is small. Only a move past the warp threshold is
+   * swallowed, so a real first movement is never eaten.
    */
-  public consumeJump(): boolean {
+  public consumeJump(movementX: number, movementY: number): boolean {
     if (!this.jumpPending) return false;
     this.jumpPending = false;
-    return true;
+    return Math.max(Math.abs(movementX), Math.abs(movementY)) > PointerLock.WARP_THRESHOLD_PX;
   }
+
+  /** Single-event movement above this (px, either axis) counts as the lock-engage warp. */
+  private static WARP_THRESHOLD_PX = 40;
 
   public unlock(opts: { quiet?: boolean } = {}) {
     this.start();
