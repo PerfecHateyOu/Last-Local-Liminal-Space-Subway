@@ -963,6 +963,56 @@ export class AudioEngine {
 
   private gangwayRoarGain: GainNode | null = null;
   private gangwayRoarLevel = 0;
+  private carEnclosureIndex = 1;
+  private carEnclosureInGangway = false;
+
+  /**
+   * Subtle spatial acoustic shift across the 3-car consist:
+   * - Car A (0): tighter lead cab cavity resonance
+   * - Car B (1): neutral mid-car room response
+   * - Car C (2): slightly warmer rear compressor drone
+   * - Gangway: open-air metallic resonance
+   */
+  public setCarEnclosure(carIndex: number, inGangway: boolean) {
+    if (this.carEnclosureIndex === carIndex && this.carEnclosureInGangway === inGangway) return;
+    this.carEnclosureIndex = carIndex;
+    this.carEnclosureInGangway = inGangway;
+    if (!this.ac || !this.lpFilter) return;
+    const now = this.ac.currentTime;
+    const q = inGangway ? 1.85 : carIndex === 0 ? 1.25 : carIndex === 2 ? 0.95 : 1.0;
+    this.lpFilter.Q.setTargetAtTime(q, now, 0.16);
+  }
+
+  public getCarEnclosureState(): { carIndex: number; inGangway: boolean } {
+    return { carIndex: this.carEnclosureIndex, inGangway: this.carEnclosureInGangway };
+  }
+
+  /** Soft pneumatic valve release + latch thump when platform doors start sliding open or shut. */
+  public doorPneumatic(opening: boolean) {
+    if (!this.ac || !this.masterGain) return;
+    const now = this.ac.currentTime;
+    // Brief compressed-air valve hiss followed by mechanical track engagement
+    this.noiseHit(now, opening ? 0.22 : 0.16, opening ? 2400 : 1750, 2.2, opening ? 0.032 : 0.026);
+    this.tone(opening ? 96 : 74, now + (opening ? 0.03 : 0.11), 0.11, 0.038, 'triangle');
+  }
+
+  /** Faint distant steel gangway chain rattle from an adjacent car (global ambient horror cue). */
+  public distantGangwayRattle(pan: number) {
+    if (!this.ac || !this.masterGain) return;
+    const now = this.ac.currentTime;
+    this.noiseHit(now, 0.09, 1380, 3.8, 0.035, pan);
+    this.noiseHit(now + 0.13, 0.12, 920, 3.1, 0.028, pan);
+    this.noiseHit(now + 0.29, 0.08, 1620, 4.2, 0.02, pan);
+  }
+
+  /** Brief faint intercom carrier static hiss (strictly observational ambient cue). */
+  public uncannyPaStatic() {
+    if (!this.ac || !this.masterGain) return;
+    const now = this.ac.currentTime;
+    this.noiseHit(now, 0.18, 1950, 2.4, 0.024);
+    this.tone(620, now + 0.04, 0.14, 0.012, 'sine');
+    this.noiseHit(now + 0.34, 0.14, 1550, 2.8, 0.018);
+  }
 
   /**
    * Exterior tunnel wind and rail clatter swell when opening a gangway door or crossing
@@ -972,7 +1022,8 @@ export class AudioEngine {
     if (!this.ac || !this.rumbleGain || !this.masterGain) return;
     const clamped = Math.max(0, Math.min(1, intensity));
     const now = this.ac.currentTime;
-    const targetLp = 300 + 420 * clamped;
+    const carOffset = this.carEnclosureIndex === 0 ? 35 : this.carEnclosureIndex === 2 ? -25 : 0;
+    const targetLp = Math.max(180, 300 + carOffset + 420 * clamped);
     this.lpFilter?.frequency.setTargetAtTime(targetLp, now, 0.12);
 
     if (Math.abs(clamped - this.gangwayRoarLevel) < 0.01 && (clamped === 0) === (this.gangwayRoarLevel === 0)) return;

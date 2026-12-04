@@ -5,9 +5,19 @@
  * from. Changes apply immediately (including mid-ride, from the pause menu).
  */
 import { useSyncExternalStore } from 'react';
+import {
+  DEFAULT_KEY_BINDINGS,
+  rebindAction,
+  sanitizeKeyBindings,
+  type ActionId,
+  type KeyBindings,
+  type RebindResult,
+} from './input/keyBindings';
+import { isSaveReadOnly, safeReadJson, safeWriteJson } from './game/saveManager';
 
 export type ScreenEffects = 'system' | 'full' | 'reduced';
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
+export type SubtitleSize = 'normal' | 'large';
 
 export interface Settings {
   /** Multiplier on mouse and touch look speed. */
@@ -22,6 +32,16 @@ export interface Settings {
    * device's reduced-motion setting.
    */
   screenEffects: ScreenEffects;
+  /** Independent train camera-shake scale (0–1). Forced to 0 when Screen effects is Reduced. */
+  cameraShake: number;
+  /** Independent ride head-bob & sway scale (0–1). Forced to 0 when Screen effects is Reduced. */
+  headBob: number;
+  /** Subtitle text size across HUD captions and cutscenes. */
+  subtitleSize: SubtitleSize;
+  /** High-contrast dark backdrop behind HUD subtitles. */
+  subtitleBackdrop: boolean;
+  /** Show diegetic text cues for door chimes, passing trains, brakes, and distant knocks. */
+  visualAudioCues: boolean;
   /** Render resolution cap and decorative exterior prop density. Never affects anomalies or cues. */
   graphicsQuality: GraphicsQuality;
   /** Go full screen when boarding the train (where the browser allows it). */
@@ -39,6 +59,8 @@ export interface Settings {
   rawMouse: boolean;
   /** Walking speeds up and slows down gradually instead of starting and stopping at once. */
   smoothWalking: boolean;
+  /** Remappable desktop keyboard bindings (KeyboardEvent.code values). */
+  keyBindings: KeyBindings;
 }
 
 export const SENSITIVITY_RANGE = [0.4, 2.0] as const;
@@ -49,13 +71,19 @@ export const DEFAULT_SETTINGS: Settings = {
   gameVolume: 1,
   musicVolume: 1,
   screenEffects: 'system',
-  graphicsQuality: 'high',
+  cameraShake: 1,
+  headBob: 1,
+  subtitleSize: 'normal',
+  subtitleBackdrop: true,
+  visualAudioCues: false,
+  graphicsQuality: 'auto',
   fullscreenOnBoard: true,
   startMuted: false,
   showHints: true,
   debugOverlay: false,
   rawMouse: true,
   smoothWalking: false,
+  keyBindings: { ...DEFAULT_KEY_BINDINGS },
 };
 
 const KEY = 'gtrain-settings';
@@ -75,20 +103,26 @@ const clamp = (v: unknown, lo: number, hi: number, d: number) =>
 
 function sanitize(raw: any): Settings {
   const d = DEFAULT_SETTINGS;
-  if (!raw || typeof raw !== 'object') return { ...d };
+  if (!raw || typeof raw !== 'object') return { ...d, keyBindings: { ...DEFAULT_KEY_BINDINGS } };
   return {
     lookSensitivity: clamp(raw.lookSensitivity, SENSITIVITY_RANGE[0], SENSITIVITY_RANGE[1], d.lookSensitivity),
     invertY: typeof raw.invertY === 'boolean' ? raw.invertY : d.invertY,
     gameVolume: clamp(raw.gameVolume, 0, 1, d.gameVolume),
     musicVolume: clamp(raw.musicVolume, 0, 1, d.musicVolume),
     screenEffects: ['system', 'full', 'reduced'].includes(raw.screenEffects) ? raw.screenEffects : d.screenEffects,
-    graphicsQuality: ['low', 'medium', 'high'].includes(raw.graphicsQuality) ? raw.graphicsQuality : d.graphicsQuality,
+    cameraShake: clamp(raw.cameraShake, 0, 1, d.cameraShake),
+    headBob: clamp(raw.headBob, 0, 1, d.headBob),
+    subtitleSize: raw.subtitleSize === 'large' || raw.subtitleSize === 'normal' ? raw.subtitleSize : d.subtitleSize,
+    subtitleBackdrop: typeof raw.subtitleBackdrop === 'boolean' ? raw.subtitleBackdrop : d.subtitleBackdrop,
+    visualAudioCues: typeof raw.visualAudioCues === 'boolean' ? raw.visualAudioCues : d.visualAudioCues,
+    graphicsQuality: ['auto', 'low', 'medium', 'high'].includes(raw.graphicsQuality) ? raw.graphicsQuality : d.graphicsQuality,
     fullscreenOnBoard: typeof raw.fullscreenOnBoard === 'boolean' ? raw.fullscreenOnBoard : d.fullscreenOnBoard,
     startMuted: typeof raw.startMuted === 'boolean' ? raw.startMuted : d.startMuted,
     showHints: typeof raw.showHints === 'boolean' ? raw.showHints : d.showHints,
     debugOverlay: typeof raw.debugOverlay === 'boolean' ? raw.debugOverlay : d.debugOverlay,
     rawMouse: typeof raw.rawMouse === 'boolean' ? raw.rawMouse : d.rawMouse,
     smoothWalking: typeof raw.smoothWalking === 'boolean' ? raw.smoothWalking : d.smoothWalking,
+    keyBindings: sanitizeKeyBindings(raw.keyBindings),
   };
 }
 
@@ -100,13 +134,7 @@ class SettingsStore {
   private progressEpoch = 0;
 
   constructor() {
-    let raw: unknown = null;
-    try {
-      raw = JSON.parse(localStorage.getItem(KEY) || 'null');
-    } catch {
-      /* storage blocked or corrupt: use defaults */
-    }
-    this.value = sanitize(raw);
+    this.value = sanitize(safeReadJson<unknown>(KEY, null));
 
     if (typeof window !== 'undefined' && window.matchMedia) {
       const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -122,12 +150,27 @@ class SettingsStore {
 
   public set(patch: Partial<Settings>) {
     this.value = sanitize({ ...this.value, ...patch });
-    try {
-      localStorage.setItem(KEY, JSON.stringify(this.value));
-    } catch {
-      /* not saved, but still applies this session */
-    }
+    safeWriteJson(KEY, this.value);
     this.emit();
+  }
+
+  /** Re-reads settings and bumps progressEpoch after a save backup import. */
+  public reloadFromStorage() {
+    this.value = sanitize(safeReadJson<unknown>(KEY, null));
+    this.progressEpoch++;
+    this.emit();
+  }
+
+  public rebindKey(action: ActionId, code: string): RebindResult {
+    const res = rebindAction(this.value.keyBindings, action, code);
+    if (!res.rejected) {
+      this.set({ keyBindings: res.bindings });
+    }
+    return res;
+  }
+
+  public resetKeyBindings() {
+    this.set({ keyBindings: { ...DEFAULT_KEY_BINDINGS } });
   }
 
   public subscribe = (fn: () => void) => {
@@ -143,12 +186,23 @@ class SettingsStore {
     return m === 'reduced' || (m === 'system' && this.systemReduced);
   }
 
+  /** Effective train camera-shake scale (0 when Screen effects is Reduced). */
+  public effectiveShakeScale(): number {
+    return this.effectsReduced() ? 0 : this.value.cameraShake;
+  }
+
+  /** Effective head-bob and train sway scale (0 when Screen effects is Reduced). */
+  public effectiveBobScale(): number {
+    return this.effectsReduced() ? 0 : this.value.headBob;
+  }
+
   public systemPrefersReduced(): boolean {
     return this.systemReduced;
   }
 
   /** Clears everything in PROGRESS_KEYS (see savedProgress). Settings are kept. */
   public eraseProgress() {
+    if (isSaveReadOnly()) return;
     for (const k of PROGRESS_KEYS) {
       try {
         localStorage.removeItem(k);

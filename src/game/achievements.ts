@@ -4,6 +4,7 @@
  */
 
 import { offRecord } from './practice';
+import { safeReadJson, safeWriteJson } from './saveManager';
 
 export type AchievementId =
   | 'first_anomaly'
@@ -96,27 +97,16 @@ export interface UnlockedAchievements {
 }
 
 export function loadAchievements(): UnlockedAchievements {
-  try {
-    const raw = localStorage.getItem(ACHIEVEMENTS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+  const parsed = safeReadJson<UnlockedAchievements>(ACHIEVEMENTS_STORAGE_KEY, {});
+  return parsed && typeof parsed === 'object' ? parsed : {};
 }
 
 export function unlockAchievement(id: AchievementId): boolean {
   if (offRecord()) return false; // practice runs don't earn badges
-  try {
-    const current = loadAchievements();
-    if (current[id]) return false; // already unlocked
-    current[id] = { unlockedAt: Date.now() };
-    localStorage.setItem(ACHIEVEMENTS_STORAGE_KEY, JSON.stringify(current));
-    return true;
-  } catch {
-    return false;
-  }
+  const current = loadAchievements();
+  if (current[id]) return false; // already unlocked
+  current[id] = { unlockedAt: Date.now() };
+  return safeWriteJson(ACHIEVEMENTS_STORAGE_KEY, current).ok;
 }
 
 export function hasAchievement(id: AchievementId): boolean {

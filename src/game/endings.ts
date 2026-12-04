@@ -9,6 +9,7 @@
  * `EndingSummary`, so the rules are testable without the 3D scene.
  */
 import { offRecord } from './practice';
+import { safeReadJson, safeWriteJson } from './saveManager';
 import type { GameEngine } from './gameState';
 import { evp } from './evpManager';
 import { SUS } from '../constants';
@@ -187,18 +188,13 @@ export interface EndingArchiveEntry {
 export type EndingsArchive = Partial<Record<EndingId, EndingArchiveEntry>>;
 
 export function loadEndingsArchive(): EndingsArchive {
-  try {
-    const raw = localStorage.getItem(ENDINGS_ARCHIVE_KEY) ?? localStorage.getItem(LEGACY_ENDINGS_ARCHIVE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
-    // Keep only endings that still exist.
-    const out: EndingsArchive = {};
-    for (const id of ENDING_IDS) if (parsed[id]) out[id] = parsed[id];
-    return out;
-  } catch {
-    return {};
-  }
+  const rawPrimary = safeReadJson<Record<string, EndingArchiveEntry> | null>(ENDINGS_ARCHIVE_KEY, null);
+  const parsed = rawPrimary ?? safeReadJson<Record<string, EndingArchiveEntry> | null>(LEGACY_ENDINGS_ARCHIVE_KEY, null);
+  if (!parsed || typeof parsed !== 'object') return {};
+  // Keep only endings that still exist.
+  const out: EndingsArchive = {};
+  for (const id of ENDING_IDS) if (parsed[id]) out[id] = parsed[id];
+  return out;
 }
 
 export function recordEndingToArchive(id: EndingId): EndingsArchive {
@@ -206,11 +202,13 @@ export function recordEndingToArchive(id: EndingId): EndingsArchive {
   if (offRecord()) return archive; // practice runs don't discover endings
   const existing = archive[id];
   archive[id] = { id, discoveredAt: existing?.discoveredAt ?? Date.now(), count: (existing?.count ?? 0) + 1 };
-  try {
-    localStorage.setItem(ENDINGS_ARCHIVE_KEY, JSON.stringify(archive));
-    localStorage.removeItem(LEGACY_ENDINGS_ARCHIVE_KEY);
-  } catch {
-    /* storage blocked: the ending still shows on this report */
+  const res = safeWriteJson(ENDINGS_ARCHIVE_KEY, archive);
+  if (res.ok) {
+    try {
+      localStorage.removeItem(LEGACY_ENDINGS_ARCHIVE_KEY);
+    } catch {
+      /* ignore */
+    }
   }
   return archive;
 }

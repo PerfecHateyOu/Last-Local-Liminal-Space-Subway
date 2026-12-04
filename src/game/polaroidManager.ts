@@ -14,18 +14,13 @@ import * as THREE from 'three';
 import { PolaroidPhoto } from '../types';
 import { audioEngine } from '../audio/audioEngine';
 import { unlockAchievement } from './achievements';
+import { safeReadJson, safeWriteJson } from './saveManager';
 
 export const POLAROID_STORAGE_KEY = 'gtrain-polaroids';
 
 export function loadPersistentPolaroids(): PolaroidPhoto[] {
-  try {
-    const raw = localStorage.getItem(POLAROID_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const parsed = safeReadJson<unknown>(POLAROID_STORAGE_KEY, []);
+  return Array.isArray(parsed) ? (parsed as PolaroidPhoto[]) : [];
 }
 
 /** Prints kept on the device for the Case Files, newest first. */
@@ -52,12 +47,13 @@ function thumbnail(dataUrl: string): Promise<string> {
   });
 }
 
-/** Save developed prints as thumbnails, newest first, capped at KEPT_PHOTOS. Private framing data isn't kept. */
+/** Save developed Story Mode prints as thumbnails, newest first, capped at KEPT_PHOTOS. Private framing data isn't kept. */
 export async function persistThumbnails(photos: PolaroidPhoto[]): Promise<void> {
-  if (!photos.length || offRecord()) return; // practice prints stay on this ride's report
+  const storyPhotos = photos.filter((p) => p.source !== 'freeplay');
+  if (!storyPhotos.length || offRecord()) return; // practice & Free Play prints never enter Story archive
   try {
     const fresh = await Promise.all(
-      photos.map(async (p) => ({ ...p, framed: [], dataUrl: await thumbnail(p.dataUrl) }))
+      storyPhotos.map(async (p) => ({ ...p, source: 'story' as const, framed: [], dataUrl: await thumbnail(p.dataUrl) }))
     );
     // Prints saved full-size by an earlier build are shrunk too.
     const older = await Promise.all(
@@ -67,7 +63,7 @@ export async function persistThumbnails(photos: PolaroidPhoto[]): Promise<void> 
     );
     const combined = [...fresh, ...older];
     const kept = combined.filter((p, i, arr) => arr.findIndex((x) => x.id === p.id) === i).slice(0, KEPT_PHOTOS);
-    localStorage.setItem(POLAROID_STORAGE_KEY, JSON.stringify(kept));
+    safeWriteJson(POLAROID_STORAGE_KEY, kept);
   } catch {
     /* storage blocked or full: the prints still show on this ride's report */
   }
@@ -90,6 +86,8 @@ export class PolaroidManager {
   private frustum = new THREE.Frustum();
   private projScreenMatrix = new THREE.Matrix4();
   private tempVec = new THREE.Vector3();
+  private camDir = new THREE.Vector3();
+  private toTarget = new THREE.Vector3();
 
   private developTimer: ReturnType<typeof setTimeout> | null = null;
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
@@ -170,7 +168,7 @@ export class PolaroidManager {
     gameTime: number,
     segIdx: number = -1,
     stop: string = '',
-    opts?: { unlimitedFilm?: boolean }
+    opts?: { unlimitedFilm?: boolean; stationName?: string; source?: 'story' | 'freeplay' }
   ): PolaroidPhoto | null {
     const unlimited = !!opts?.unlimitedFilm;
     if (!unlimited && this.remainingFilm <= 0) {
@@ -193,8 +191,7 @@ export class PolaroidManager {
 
     const framed: Array<{ id: string; desc: string }> = [];
     const camPos = camera.position;
-    const camDir = new THREE.Vector3();
-    camera.getWorldDirection(camDir);
+    camera.getWorldDirection(this.camDir);
 
     for (const anom of activeAnomalies) {
       if (anom.at === null) continue; // Not triggered yet
@@ -204,8 +201,8 @@ export class PolaroidManager {
         const dist = camPos.distanceTo(this.tempVec);
 
         if (dist < 18) {
-          const toTarget = this.tempVec.clone().sub(camPos).normalize();
-          const angle = camDir.angleTo(toTarget);
+          this.toTarget.subVectors(this.tempVec, camPos).normalize();
+          const angle = this.camDir.angleTo(this.toTarget);
 
           // Within ~38 degree cone of center viewfinder or within frustum
           if (angle < 0.65 && this.frustum.containsPoint(this.tempVec)) {
@@ -262,6 +259,8 @@ export class PolaroidManager {
       routeId,
       segIdx,
       stop,
+      stationName: opts?.stationName,
+      source: opts?.source ?? (unlimited ? 'freeplay' : 'story'),
       developed: false,
       framed,
       caught: [],

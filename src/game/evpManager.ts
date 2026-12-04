@@ -11,6 +11,7 @@
  */
 
 import { offRecord } from './practice';
+import { safeReadJson, safeWriteJson } from './saveManager';
 import { routeManager } from './routeManager';
 import { fillRoute } from './routeText';
 import { unlockAchievement } from './achievements';
@@ -172,21 +173,13 @@ const ARCHIVE_KEY = 'gtrain-tapes';
 export type EvpArchive = Record<string, { first: number; count: number }>;
 
 export function loadEvpArchive(): EvpArchive {
-  try {
-    const a = JSON.parse(localStorage.getItem(ARCHIVE_KEY) || '{}');
-    return a && typeof a === 'object' ? a : {};
-  } catch {
-    return {};
-  }
+  const a = safeReadJson<EvpArchive>(ARCHIVE_KEY, {});
+  return a && typeof a === 'object' ? a : {};
 }
 
 function saveEvpArchive(a: EvpArchive) {
   if (offRecord()) return; // practice tapes play on this report only
-  try {
-    localStorage.setItem(ARCHIVE_KEY, JSON.stringify(a));
-  } catch {
-    /* storage blocked: the tape still shows this ride */
-  }
+  safeWriteJson(ARCHIVE_KEY, a);
 }
 
 export class EvpManager {

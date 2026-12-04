@@ -24,6 +24,7 @@ import { EvpRecorder } from './EvpRecorder';
 import { AnalogRollsign } from './AnalogRollsign';
 import { PaBoard } from './PaBoard';
 import { hintStrip } from '../ui/controls';
+import { formatKeyCode } from '../input/keyBindings';
 import { modelLoader } from '../graphics/modelLoader';
 
 /** Seconds the key hints stay up on rides after your first. */
@@ -86,7 +87,14 @@ export const HUD: React.FC<HUDProps> = ({
   }, [hudShown]);
   // Key hints: on for the whole of your first ride (nothing finished on this device yet), and for
   // the first minute of later rides; then they fade. Settings can turn them off.
-  const { showHints, debugOverlay } = useSettings();
+  const { showHints, debugOverlay, subtitleSize, subtitleBackdrop, visualAudioCues, keyBindings } = useSettings();
+  const camKey = formatKeyCode(keyBindings.camera);
+  const evpKey = formatKeyCode(keyBindings.evp);
+  const eviKey = formatKeyCode(keyBindings.evidence);
+  const paKey = formatKeyCode(keyBindings.paBoard);
+  const routeKey = formatKeyCode(keyBindings.routes);
+  const muteKey = formatKeyCode(keyBindings.mute);
+  const interactKey = formatKeyCode(keyBindings.interact);
   // A mouse lock request failed (often the browser's cooldown right after Esc): say how to look.
   const lockHint = React.useSyncExternalStore(pointerLock.subscribeHint, () => pointerLock.hint);
   const rideStartGT = React.useRef(0);
@@ -209,9 +217,9 @@ export const HUD: React.FC<HUDProps> = ({
         <button
           type="button"
           onClick={onOpenRouteSelector}
-          title="Switch route line (L)"
+          title={`Switch route line (${routeKey})`}
           aria-label={`${currentRoute.id} train, next stop ${nextStopName}. Switch route line`}
-          aria-keyshortcuts="L"
+          aria-keyshortcuts={routeKey}
           data-testid="hud-route-panel"
           className={`${GLASS} order-last md:order-none justify-self-start min-w-0 max-w-full md:max-w-[24rem] flex flex-col items-stretch gap-1 px-3 pt-2 pb-1.5 rounded-xl text-left cursor-pointer pointer-events-auto transition-colors hover:border-white/25 active:translate-y-px transit-sign-flicker-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cream`}
         >
@@ -253,9 +261,9 @@ export const HUD: React.FC<HUDProps> = ({
           <button
             onClick={onToggleCamera}
             // While an answer or the restraint needs you, the camera can't come up; pressing it says why.
-            title={G.handsBusy && !polaroidManager.isViewfinderOpen ? `Camera: ${G.handsBusy}` : 'Camera (C)'}
+            title={G.handsBusy && !polaroidManager.isViewfinderOpen ? `Camera: ${G.handsBusy}` : `Camera (${camKey})`}
             aria-label="Polaroid Camera"
-            aria-keyshortcuts="C"
+            aria-keyshortcuts={camKey}
             aria-pressed={polaroidManager.isViewfinderOpen}
             aria-disabled={(!!G.handsBusy && !polaroidManager.isViewfinderOpen) || undefined}
             className={`flex ${TOOL} lg:px-3 ${
@@ -268,16 +276,16 @@ export const HUD: React.FC<HUDProps> = ({
           >
             <Camera className="w-4 h-4 text-warn" />
             <span className="hidden lg:inline">Camera</span>
-            <kbd className="hidden lg:inline text-3xs opacity-70 bg-white/10 px-1 py-0.5 rounded font-mono">C</kbd>
+            <kbd className="hidden lg:inline text-3xs opacity-70 bg-white/10 px-1 py-0.5 rounded font-mono">{camKey}</kbd>
           </button>
 
           {/* Dad's tape recorder (once he's given it to you) */}
           {evp.hasRecorder && (
             <button
               onClick={() => G.toggleRecorder()}
-              title={G.handsBusy && !evp.raised ? `Recorder: ${G.handsBusy}` : 'Tape recorder (R)'}
+              title={G.handsBusy && !evp.raised ? `Recorder: ${G.handsBusy}` : `Tape recorder (${evpKey})`}
               aria-label="Recorder"
-              aria-keyshortcuts="R"
+              aria-keyshortcuts={evpKey}
               aria-pressed={evp.raised}
               aria-disabled={(!!G.handsBusy && !evp.raised) || undefined}
               className={`flex ${TOOL} ${
@@ -295,7 +303,7 @@ export const HUD: React.FC<HUDProps> = ({
           {/* The evidence log (prints and tapes): one name everywhere, "Evidence" on buttons */}
           <button
             onClick={onToggleAlbum}
-            title="Evidence log (Tab)"
+            title={`Evidence log (${eviKey})`}
             aria-label="Evidence Log"
             aria-pressed={polaroidManager.isAlbumOpen}
             className={`flex ${TOOL} px-2.5 lg:px-3 ${
@@ -307,15 +315,15 @@ export const HUD: React.FC<HUDProps> = ({
             <span className="text-3xs bg-white/10 px-1 py-0.5 rounded font-mono tabular-nums">{polaroidManager.photos.length}</span>
           </button>
 
-          {/* PA Board (B): the announcements feed, route strip and suspicion meter. The
+          {/* PA Board: the announcements feed, route strip and suspicion meter. The
               badge counts announcements made while it was closed. */}
           <button
             id="pa-board-toggle"
             data-testid="pa-board-toggle"
             onClick={onTogglePaBoard}
-            title="PA board (B)"
+            title={`PA board (${paKey})`}
             aria-label={paBoardUnread > 0 ? `PA Board, ${paBoardUnread} unread` : 'PA Board'}
-            aria-keyshortcuts="B"
+            aria-keyshortcuts={paKey}
             aria-pressed={paBoardOpen}
             className={`relative flex ${TOOL} ${
               paBoardOpen ? 'bg-warn text-[#1a1205] border-warn-hi' : `${GLASS} text-cream hover:bg-black/80`
@@ -334,9 +342,9 @@ export const HUD: React.FC<HUDProps> = ({
 
           <button
             onClick={onOpenRouteSelector}
-            title="Route lines (L)"
+            title={`Route lines (${routeKey})`}
             aria-label="Route Lines"
-            aria-keyshortcuts="L"
+            aria-keyshortcuts={routeKey}
             className={`flex ${TOOL} ${GLASS} text-cream hover:bg-black/80`}
           >
             <GitBranch className="w-4 h-4 text-dim" />
@@ -346,9 +354,9 @@ export const HUD: React.FC<HUDProps> = ({
 
           <button
             onClick={onToggleMute}
-            title={isMuted ? 'Sound off (M)' : 'Sound on (M)'}
+            title={isMuted ? `Sound off (${muteKey})` : `Sound on (${muteKey})`}
             aria-label={isMuted ? 'Unmute' : 'Mute'}
-            aria-keyshortcuts="M"
+            aria-keyshortcuts={muteKey}
             className={`flex ${TOOL} hover:bg-black/80 ${isMuted ? 'bg-black/60 border-warn/60 shadow-lg text-warn' : `${GLASS} text-cream`}`}
           >
             {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -388,7 +396,7 @@ export const HUD: React.FC<HUDProps> = ({
             <DoorOpen className="w-4 h-4 text-g-line" />
             <span>PUSH GANGWAY DOOR</span>
             <span className="text-3xs bg-g-line/30 text-g-line px-1.5 py-0.5 rounded font-mono">
-              [E]
+              [{interactKey}]
             </span>
           </button>
         </div>
@@ -398,11 +406,11 @@ export const HUD: React.FC<HUDProps> = ({
         <div className="absolute left-1/2 top-56 sm:top-44 -translate-x-1/2 pointer-events-auto">
           <button
             onClick={() => G.interactSeat()}
-            aria-keyshortcuts="E"
+            aria-keyshortcuts={interactKey}
             className="flex min-h-11 items-center gap-2 rounded-full border border-g-line bg-black/85 px-4 py-2 text-sm font-bold text-cream shadow-xl"
           >
             {G.seatAction}
-            {!G.isTouch && <kbd className="rounded bg-g-line/30 px-1.5 py-0.5 font-mono">E</kbd>}
+            {!G.isTouch && <kbd className="rounded bg-g-line/30 px-1.5 py-0.5 font-mono">{interactKey}</kbd>}
           </button>
         </div>
       )}
@@ -449,11 +457,29 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
+      {/* Visual Audio Cues (Accessibility opt-in: door chimes, brakes, passing trains, distant knocks) */}
+      {visualAudioCues && G.visualCueText && G.GT < G.visualCueUntil && (
+        <div
+          data-testid="visual-audio-cue"
+          role="status"
+          aria-live="polite"
+          className="absolute left-1/2 top-48 sm:top-36 -translate-x-1/2 max-w-[90vw] px-3 py-1 rounded bg-[#0c0f0d]/95 border border-warn/50 text-warn-hi font-mono text-xs sm:text-sm font-semibold tracking-wide text-center shadow-lg"
+        >
+          {G.visualCueText}
+        </div>
+      )}
+
       {/* Subtitles (Conversations, Parent Reactions) */}
       {G.subHtml && (
         <div
           data-testid="hud-subtitle"
-          className={`absolute left-1/2 -translate-x-1/2 max-sm:portrait:w-max max-w-[min(92vw,680px)] px-4 py-2.5 rounded bg-black/80 border border-white/10 text-center text-sm sm:text-base text-cream leading-relaxed shadow-lg transit-sign-flicker-subtle transition-all duration-300 ${
+          className={`absolute left-1/2 -translate-x-1/2 max-sm:portrait:w-max max-w-[min(92vw,680px)] px-4 py-2.5 rounded text-center text-cream leading-relaxed transit-sign-flicker-subtle transition-all duration-300 ${
+            subtitleSize === 'large' ? 'text-base sm:text-lg font-medium' : 'text-sm sm:text-base'
+          } ${
+            subtitleBackdrop
+              ? 'bg-black/85 border border-white/15 shadow-lg'
+              : 'bg-transparent border border-transparent [text-shadow:0_2px_6px_rgba(0,0,0,0.95)]'
+          } ${
             showChoices ? 'bottom-28 touch:bottom-56 short-land:bottom-28' : isRestraint ? 'bottom-32' : G.cutsceneActive ? 'bottom-24 max-sm:portrait:bottom-32' : 'bottom-16 max-sm:portrait:bottom-36'
           }`}
           dangerouslySetInnerHTML={{ __html: G.subHtml }}
@@ -518,7 +544,7 @@ export const HUD: React.FC<HUDProps> = ({
             }`}
           >
             {/* The essentials. The gangway door shows its own [E] prompt when you're at one. */}
-            {hintStrip(evp.hasRecorder).filter((hint) => !G.freePlay || hint.id !== 'flag').map((h, i) => (
+            {hintStrip(evp.hasRecorder, keyBindings).filter((hint) => !G.freePlay || hint.id !== 'flag').map((h, i) => (
               <React.Fragment key={h.id}>
                 {i > 0 && <span className="text-white/30">•</span>}
                 <span>

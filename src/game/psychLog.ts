@@ -11,6 +11,7 @@
  * oracle during play.
  */
 import { offRecord } from './practice';
+import { safeReadJson, safeWriteJson } from './saveManager';
 import type { StopLogRecord } from '../types';
 
 export interface PsychEntryDef {
@@ -97,6 +98,10 @@ export interface PsychRecord {
   caught: number;
   /** Date first witnessed (ms). */
   first: number;
+  /** Optional transit lines where this anomaly was witnessed (backward compatible with legacy saves). */
+  routes?: Array<'G' | 'L' | '7'>;
+  /** Optional last station name where witnessed. */
+  lastStation?: string;
 }
 export type PsychArchive = Record<string, PsychRecord>;
 
@@ -126,24 +131,20 @@ export function entryState(rec: PsychRecord | undefined): PsychState {
 const KEY = 'gtrain-psychlog';
 
 export function loadArchive(): PsychArchive {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return raw && typeof raw === 'object' ? raw : {};
-  } catch {
-    return {};
-  }
+  const raw = safeReadJson<unknown>(KEY, {});
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as PsychArchive) : {};
 }
 
 function saveArchive(a: PsychArchive) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(a));
-  } catch {
-    /* storage blocked: the log still shows this ride */
-  }
+  safeWriteJson(KEY, a);
 }
 
 /** Fold this ride's anomalies into the archive and return what to show on the report. */
-export function recordRide(stopLog: StopLogRecord[], now = Date.now()): PsychLogResult {
+export function recordRide(
+  stopLog: StopLogRecord[],
+  now = Date.now(),
+  routeId?: 'G' | 'L' | '7'
+): PsychLogResult {
   const archive = loadArchive();
   const ride: PsychRideEntry[] = [];
 
@@ -157,10 +158,19 @@ export function recordRide(stopLog: StopLogRecord[], now = Date.now()): PsychLog
         continue;
       }
       const isNew = !prev;
-      const rec: PsychRecord = prev ?? { seen: 0, caught: 0, first: now };
+      const rec: PsychRecord = prev ? { ...prev } : { seen: 0, caught: 0, first: now };
       const confirmed = !isNew && a.hit && rec.caught === 0;
       rec.seen++;
       if (a.hit) rec.caught++;
+      if (routeId) {
+        const prevRoutes = Array.isArray(rec.routes) ? rec.routes : [];
+        if (!prevRoutes.includes(routeId)) {
+          rec.routes = [...prevRoutes, routeId];
+        }
+      }
+      if (r.name) {
+        rec.lastStation = r.name;
+      }
       archive[a.id] = rec;
       ride.push({ id: a.id, stop: `${r.stop}${r.b ? 'b' : ''}`, desc: a.desc, hit: a.hit, isNew, confirmed });
     }

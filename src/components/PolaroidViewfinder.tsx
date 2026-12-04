@@ -95,6 +95,23 @@ export const PolaroidViewfinder: React.FC<PolaroidViewfinderProps> = ({
               <div className="absolute bottom-0 left-0 w-6 h-6 border-b-2 border-l-2 border-white/80" />
               <div className="absolute bottom-0 right-0 w-6 h-6 border-b-2 border-r-2 border-white/80" />
 
+              {/* Free Play 2.0 Photo Composition Guides */}
+              {engine.freePlay && engine.freePlayCtrl.photoGuide === 'thirds' && (
+                <div className="absolute inset-0 pointer-events-none" data-testid="photo-guide-thirds" aria-hidden="true">
+                  <div className="absolute top-0 bottom-0 left-1/3 w-px bg-white/25" />
+                  <div className="absolute top-0 bottom-0 left-2/3 w-px bg-white/25" />
+                  <div className="absolute left-0 right-0 top-1/3 h-px bg-white/25" />
+                  <div className="absolute left-0 right-0 top-2/3 h-px bg-white/25" />
+                </div>
+              )}
+              {engine.freePlay && engine.freePlayCtrl.photoGuide === 'center' && (
+                <div className="absolute inset-0 pointer-events-none" data-testid="photo-guide-center" aria-hidden="true">
+                  <div className="absolute top-0 bottom-0 left-1/2 w-px bg-g-line/35" />
+                  <div className="absolute left-0 right-0 top-1/2 h-px bg-g-line/35" />
+                  <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full border border-g-line/30" />
+                </div>
+              )}
+
               {/* Center crosshair */}
               <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-8 h-8 pointer-events-none opacity-60">
                 <div className="absolute left-1/2 top-0 bottom-0 w-[1.5px] -translate-x-1/2 bg-white/70" />

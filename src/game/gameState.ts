@@ -53,10 +53,37 @@ import { unlockAchievement } from './achievements';
 import { setMaterialColor } from '../graphics/modelLoader';
 import { pushOutOfCircles, PERSON_KEEP_OUT, type KeepOutCircle } from './personKeepOut';
 import { practice, offRecord, CHAPTER_START_SEGMENT } from './practice';
+import { safeReadJson, safeWriteJson } from './saveManager';
 import { Tutorial, markTutorialSeen } from './tutorial';
 import * as engineVitals from './engineVitals';
 import * as engineTools from './engineTools';
 import * as engineTrial from './engineTrial';
+import {
+  MIN_ANOMALY_NOTICE_SEC,
+  topSpeedFor,
+  cruiseDurationOf,
+  segmentLengthOf,
+  lastAnomalyChanceOf,
+  segmentDistanceOf,
+  segmentVelocityAt,
+  segmentPositionAt,
+} from './rideProgression';
+import {
+  FreePlayController,
+  FREE_PLAY_LIGHTING_PROFILES,
+  FREE_PLAY_AUDIO_MIX_LEVELS,
+  type FreePlayLighting,
+  type FreePlayWeather,
+  type FreePlayCrowd,
+  type FreePlayAudioMix,
+  type FreePlayPhotoGuide,
+} from './freePlayController';
+import {
+  collectStandingKeepOutCircles,
+  findSeatInView as selectSeatInView,
+  SEAT_EYE_HEIGHT,
+  STAND_AISLE_Z,
+} from './playerMovement';
 import { buildCutscene, CutsceneAction, CutsceneBeat, CutsceneId, CutscenePlayer } from './cutscenes';
 import { ledSignText } from '../ui/ledSignModel';
 import { advanceStepCadence, computeGangwayRoar, dampSeatEase, floorSurfaceAt } from './movementFeel';
@@ -127,8 +154,10 @@ export class GameEngine {
   public squealedThisBrake: boolean = false;
   /** Passenger lean and habits (src/game/carLife.ts). */
   public readonly life = carLife;
-  /** Isolated ambient horror controller for Cars A & C (Story Mode only). */
-  public readonly ambientHorror = new AmbientCarHorrorController();
+  /** Deterministic ride seed partitioned into independent subsystem PRNG streams. */
+  public rideSeed: number = 0x4c415354;
+  /** Isolated ambient horror controller for Cars A & C + subtle global observational cues (Story Mode only). */
+  public readonly ambientHorror = new AmbientCarHorrorController(0x4c415354);
   private carATubeIndices: number[] = [];
   private carCTubeIndices: number[] = [];
   private readonly ambientCallbacks: AmbientCarCallbacks = {
@@ -136,8 +165,28 @@ export class GameEngine {
       const cab = car === 0 ? this.carBuilder.leadCab : this.carBuilder.rearCab;
       if (cab) cab.shadowFigure.visible = visible;
     },
-    playBulkheadKnock: (pan) => audioEngine.bulkheadKnock(pan),
-    playDistantFootstep: (pan) => audioEngine.distantFootstep(pan),
+    playBulkheadKnock: (pan) => {
+      audioEngine.bulkheadKnock(pan);
+      this.emitVisualCue('[Dull knock at operator bulkhead]', 2.4);
+    },
+    playDistantFootstep: (pan) => {
+      audioEngine.distantFootstep(pan);
+      this.emitVisualCue('[Faint footsteps behind you]', 2.4);
+    },
+    setAdjacentShift: (car, active) => {
+      const list = car === 0 ? this.carBuilder.carAPassengers : this.carBuilder.carCPassengers;
+      const p = list[0];
+      if (!p) return;
+      p.stare = active;
+    },
+    playDistantGangwayRattle: (pan) => {
+      audioEngine.distantGangwayRattle(pan);
+      this.emitVisualCue('[Metal gangway chain rattling]', 2.4);
+    },
+    playUncannyPaStatic: () => {
+      audioEngine.uncannyPaStatic();
+      this.emitVisualCue('[Faint PA carrier static]', 2.2);
+    },
   };
   public bandStop: number = 1;
 
@@ -203,6 +252,7 @@ export class GameEngine {
 
   // World elements
   public doorOpen: number = 1;
+  private lastDoorTarget: number = 1;
   public doorTarget: number = 1;
   public flickerUntil: number = -1;
   public dim: number = 1;
@@ -234,6 +284,8 @@ export class GameEngine {
   public paFeed: PaFeedEntry[] = [];
   public paSeq: number = 0;
   public hintText: string = '';
+  public visualCueText: string = '';
+  public visualCueUntil: number = 0;
   public clackD: number = 6;
   public whisperT: number = 20;
   public intercomT: number = INTERCOM_FIRST[0]; // ride-time countdown to the next background announcement
@@ -291,12 +343,29 @@ export class GameEngine {
   /** Nightmare mode (see NIGHTMARE in constants.ts). Chosen on the start screen; kept across rides. */
   public nightmare = false;
   public freePlay = false;
+  /** Isolated Free Play comfort controller (reset atomically on newGame / exit). */
+  public readonly freePlayCtrl = new FreePlayController();
   /** Free Play: hold steady cruise speed without advancing toward braking. */
-  public freePlayCruiseHold = false;
+  public get freePlayCruiseHold(): boolean {
+    return this.freePlayCtrl.cruiseHold;
+  }
+  public set freePlayCruiseHold(v: boolean) {
+    this.freePlayCtrl.cruiseHold = v;
+  }
   /** Free Play: scenic viaduct/trestle vista override (restores tunnel cleanly when toggled off). */
-  public freePlayTrestleOverride = false;
+  public get freePlayTrestleOverride(): boolean {
+    return this.freePlayCtrl.trestleOverride;
+  }
+  public set freePlayTrestleOverride(v: boolean) {
+    this.freePlayCtrl.trestleOverride = v;
+  }
   /** Free Play: hide HUD & control dock for clean viewing/photography (H key). */
-  public freePlayHudHidden = false;
+  public get freePlayHudHidden(): boolean {
+    return this.freePlayCtrl.hudHidden;
+  }
+  public set freePlayHudHidden(v: boolean) {
+    this.freePlayCtrl.hudHidden = v;
+  }
   /**
    * The chapter the ride starts from (the start screen's "Start from"). Chapter I is a full ride;
    * II and III are practice runs that save nothing (see practice.ts). Kept across rides.
@@ -363,19 +432,14 @@ export class GameEngine {
   public onReportReady?: (runs: RunHistoryRecord[]) => void;
 
   private keepOutPos = new THREE.Vector3();
+  private readonly tunnelLightBest: [number, number] = [1e9, 1e9];
   /** Floor circles around every standing passenger currently shown (crowds come and go). */
   private standingKeepOut(): KeepOutCircle[] {
     const cb = this.carBuilder;
-    const out: KeepOutCircle[] = [];
-    for (const p of [...cb.strangers, ...cb.crowd, ...cb.carAPassengers, ...cb.carCPassengers]) {
-      if (!p.standing) continue;
-      let shown = true;
-      for (let o: THREE.Object3D | null = p.g; o; o = o.parent) if (!o.visible) { shown = false; break; }
-      if (!shown) continue;
-      p.g.getWorldPosition(this.keepOutPos);
-      out.push({ x: this.keepOutPos.x, z: this.keepOutPos.z, r: PERSON_KEEP_OUT });
-    }
-    return out;
+    return collectStandingKeepOutCircles(
+      [...cb.strangers, ...cb.crowd, ...cb.carAPassengers, ...cb.carCPassengers],
+      this.keepOutPos
+    );
   }
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, renderer: THREE.WebGLRenderer, isTouch: boolean = false) {
@@ -485,6 +549,14 @@ export class GameEngine {
     this.notifyUI();
   }
 
+  /** Emits a compact non-spoilery visual audio cue when the player enables Visual audio cues in Accessibility. */
+  public emitVisualCue(text: string, dur: number = 2.5) {
+    if (!settings.get().visualAudioCues || this.phase === 'menu' || this.phase === 'end') return;
+    this.visualCueText = text;
+    this.visualCueUntil = this.GT + dur;
+    this.notifyUI();
+  }
+
   /** Chapter card. Silent (the chime belongs to the doors), never pauses, and labels come from the route. */
   public triggerChapterRollsign(chapter: ChapterDef) {
     this.currentChapter = chapter;
@@ -586,12 +658,13 @@ export class GameEngine {
 
   private earlyArrivalCue = new EarlyArrivalCue();
 
-  public newGame() {
+  public newGame(seed?: number) {
+    this.rideSeed = typeof seed === 'number' ? seed >>> 0 : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 0x4c415354;
     this.earlyArrivalCue.reset();
-    this.ambientHorror.reset(this.ambientCallbacks);
-    this.freePlayCruiseHold = false;
-    this.freePlayTrestleOverride = false;
-    this.freePlayHudHidden = false;
+    this.ambientHorror.reset(this.ambientCallbacks, this.rideSeed);
+    this.life.setSeed(this.rideSeed);
+    this.freePlayCtrl.reset();
+    audioEngine.setBedLevel(1.0, 0.2);
     this.Q = [];
     this.GT = 0;
     this.phase = 'intro';
@@ -650,6 +723,7 @@ export class GameEngine {
     this.ty = 0;
     this.tp = -0.05;
     this.doorOpen = 1;
+    this.lastDoorTarget = 1;
     this.doorTarget = 1;
     this.flickerUntil = -1;
     this.dim = 1;
@@ -689,7 +763,9 @@ export class GameEngine {
     // Put the tunnel back: the intro doesn't run the world placement that would otherwise do it.
     this.carBuilder.trestle?.reset();
     this.carBuilder.tunnelWalls.forEach((w) => (w.position.x = 0));
-    this.carBuilder.tunnelItems.forEach((it) => (it.m.visible = true));
+    this.carBuilder.resetTunnelVisibility();
+    this.carBuilder.carAGroup.visible = true;
+    this.carBuilder.carCGroup.visible = true;
     this.carBuilder.stA?.setOpenAir(false);
     this.carBuilder.stB?.setOpenAir(false);
     const fog = this.scene.fog as THREE.Fog | null;
@@ -710,9 +786,11 @@ export class GameEngine {
     this.subHtml = '';
     this.paText = '';
     this.hintText = '';
+    this.visualCueText = '';
     this.subUntil = 0;
     this.paUntil = 0;
     this.hintUntil = 0;
+    this.visualCueUntil = 0;
     this.choice = null;
     this.cutscene = null;
     this.cutsceneOnEnd = null;
@@ -1844,7 +1922,7 @@ export class GameEngine {
       nightmare: this.nightmare,
     });
     if (!offRecord()) this.saveRuns(runs);
-    this.psychLog = recordRide(this.stopLog);
+    this.psychLog = recordRide(this.stopLog, Date.now(), routeManager.routeId);
     polaroidManager.develop(); // prints develop now, after scoring
 
     // Career achievements evaluation
@@ -1871,17 +1949,12 @@ export class GameEngine {
   }
 
   private loadRuns(): RunHistoryRecord[] {
-    try {
-      return JSON.parse(localStorage.getItem('gtrain-runs') || '[]');
-    } catch (e) {
-      return [];
-    }
+    const raw = safeReadJson<RunHistoryRecord[]>('gtrain-runs', []);
+    return Array.isArray(raw) ? raw : [];
   }
 
   private saveRuns(runs: RunHistoryRecord[]) {
-    try {
-      localStorage.setItem('gtrain-runs', JSON.stringify(runs.slice(-50)));
-    } catch (e) {}
+    safeWriteJson('gtrain-runs', runs.slice(-50));
   }
 
   public update(dt: number) {
@@ -2115,6 +2188,7 @@ export class GameEngine {
       if (!settings.effectsReduced()) {
         train.start();
         audioEngine.passingTrain(PassingTrain.duration(speed));
+        this.emitVisualCue('[Express train roaring past window]', 2.8);
       }
     }
     train.update(dt, speed, !this.trestleShow);
@@ -2165,6 +2239,7 @@ export class GameEngine {
         if (!this.squealedThisBrake && this.ts >= L - TD + 0.5 && speed > 2.5) {
           this.squealedThisBrake = true;
           audioEngine.wheelFlangeSqueal(2.2, 0.08);
+          this.emitVisualCue('[Brakes squealing on steel rail]', 2.4);
         }
       }
 
@@ -2191,11 +2266,13 @@ export class GameEngine {
     else if (this.tier === 2) tierMult = 2.15;
     else if (this.tier === 3) tierMult = 3.25;
 
-    // Reduced screen effects: no shake at all, only the gentle bob the ride always had.
+    // Independent camera shake & head-bob scales (both forced to 0 when Screen effects is Reduced).
     const reduced = settings.effectsReduced();
-    const motionScale = reduced ? 0 : 1.0;
-    const gentleBobY = reduced ? (Math.sin(this.GT * 9.3) * 0.0035 + Math.sin(this.GT * 1.7) * 0.004) * sf : 0;
-    const gentleRoll = reduced ? Math.sin(this.GT * 0.9) * 0.006 * sf : 0;
+    const shakeScale = settings.effectiveShakeScale();
+    const bobScale = settings.effectiveBobScale();
+    const motionScale = shakeScale;
+    const gentleBobY = (Math.sin(this.GT * 9.3) * 0.0035 + Math.sin(this.GT * 1.7) * 0.004) * sf * bobScale;
+    const gentleRoll = Math.sin(this.GT * 0.9) * 0.006 * sf * bobScale;
 
     // Vibration component synthesis
     const railBounce = Math.sin(this.GT * 14.5) * 0.0032 * sf;
@@ -2219,7 +2296,7 @@ export class GameEngine {
     const yawTwitch = (this.tier === 3 ? Math.sin(this.GT * 31.0) * 0.003 * sf : 0) * motionScale;
 
     // Update 2D screen shake (in pixels and degrees for viewport transform)
-    if (isRide && sf > 0.01) {
+    if (isRide && sf > 0.01 && motionScale > 0.001) {
       const pxX = (totalShakeX * 420 + Math.sin(this.GT * 23.4) * 1.5 * sf * tierMult) * motionScale;
       const pxY = (totalShakeY * 540 + Math.sin(this.GT * 18.2) * 2.0 * sf * tierMult) * motionScale;
       const degRot = (rollSway * 18 + (this.tier >= 2 ? Math.sin(this.GT * 12.0) * 0.4 * sf : 0)) * motionScale;
@@ -2339,6 +2416,7 @@ export class GameEngine {
         rearDoorOpen: Math.abs(this.carBuilder.gangwayDoors.rearAngle) > 0.3,
         speedRatio: this.speed / Math.max(1, this.topSpeed),
       });
+      audioEngine.setCarEnclosure(this.currentCarIndex, this.isCrossingGangway);
       audioEngine.gangwayWind(roar);
     }
 
@@ -2346,10 +2424,10 @@ export class GameEngine {
     dampSeatEase(this.seatEaseOffset, dt, settings.effectsReduced());
 
     // Train physical bounce, motion shake, and breathing
-    const breathe = this.tier >= 2 ? Math.sin(this.GT * 0.5) * 0.01 * (this.tier - 1) : 0;
+    const breathe = !reduced && this.tier >= 2 ? Math.sin(this.GT * 0.5) * 0.01 * (this.tier - 1) * bobScale : 0;
     const windSway =
-      this.trestleOutside > 0 && !settings.effectsReduced()
-        ? Math.sin(this.GT * 1.8) * 0.016 * this.trestleOutside + Math.cos(this.GT * 2.7) * 0.012 * this.trestleOutside
+      this.trestleOutside > 0 && !reduced
+        ? (Math.sin(this.GT * 1.8) * 0.016 * this.trestleOutside + Math.cos(this.GT * 2.7) * 0.012 * this.trestleOutside) * bobScale
         : 0;
     this.camera.position.set(
       this.eyePos.x + this.seatEaseOffset.x + totalShakeX + windSway * 0.15,
@@ -2419,17 +2497,27 @@ export class GameEngine {
       // The parents' heads and yaw/pitch belong to updateParents and the watching check.
       this.carBuilder.parents
     );
+    const approachingStation =
+      this.phase === 'ride' && !!seg && this.ts >= this.segLen(seg) - TD && this.speed > 0.3;
     carLife.update(everyone, {
       dt,
       gt: this.GT,
       speed: this.speed,
       topSpeed: this.topSpeed,
       reduced: settings.effectsReduced(),
+      approachingStation,
       ...this.lifeRoles(),
     });
 
-    // Isolated atmospheric horror encounters in Cars A & C (strictly observational, Story Mode ride only)
+    // Isolated atmospheric horror encounters in Cars A & C + subtle global observational cues (Story Mode ride only)
     const nearArrival = !!this.seg && this.ts > this.segLen(this.seg) - TD - 8;
+    const hasManifestedAnomaly = this.active.some((a) => a.at !== null);
+    const allowGlobalCues =
+      !this.choice &&
+      !this.restraint &&
+      !this.intervening &&
+      !hasManifestedAnomaly &&
+      this.GT > this.intercomUntil + 2;
     this.ambientHorror.update(
       {
         dt,
@@ -2442,8 +2530,11 @@ export class GameEngine {
         currentCarIndex: this.currentCarIndex,
         eyeX: this.eyePos.x,
         tier: this.tier,
+        chapter: chapterForStop(this.bandStop).index,
         reducedEffects: settings.effectsReduced(),
         nearArrival,
+        allowGlobalCues,
+        allowInFreePlay: this.freePlay && this.freePlayCtrl.ambientHorrorEnabled,
         carATubeIndices: this.carATubeIndices,
         carCTubeIndices: this.carCTubeIndices,
       },
@@ -2490,7 +2581,13 @@ export class GameEngine {
       voice: evp.locked?.signal?.voice ?? 1,
     });
 
-    // Sliding doors interpolation
+    // Sliding doors interpolation + subtle pneumatic air-valve release when state flips
+    if (this.doorTarget !== this.lastDoorTarget) {
+      this.lastDoorTarget = this.doorTarget;
+      const opening = this.doorTarget > 0.5;
+      audioEngine.doorPneumatic(opening);
+      this.emitVisualCue(opening ? '[Door pneumatic hiss — doors opening]' : '[Door chime — doors closing]', 2.4);
+    }
     this.doorOpen += (this.doorTarget - this.doorOpen) * (1 - Math.exp(-7 * dt));
     this.carBuilder.farLeaves.forEach((l) => {
       l.g.position.x = l.x0 + l.side * DOOR_SLIDE * this.doorOpen;
@@ -2758,8 +2855,7 @@ export class GameEngine {
 
   private placeWorld(pos: number, speed: number, dt: number = 0) {
     const cb = this.carBuilder;
-    const L = cb.tunnelLength;
-    const best = [1e9, 1e9];
+    const best = this.tunnelLightBest;
     const forcedTrestle = this.freePlay && this.freePlayTrestleOverride;
 
     // The world streams past toward Car C: a point d metres ahead sits at world x = FORWARD_X * d.
@@ -2780,16 +2876,8 @@ export class GameEngine {
     this.trestleOutside = out / 13;
     this.trestleShow = !(this.inTunnelAt(-110, pos) && this.inTunnelAt(110, pos));
 
-    cb.tunnelItems.forEach((it) => {
-      const d = (((it.base - pos) % L) + L) % L - L / 2;
-      const x = FORWARD_X * d;
-      it.m.position.x = x;
-      it.m.visible = this.inTunnelAt(d, pos);
-      if (it.light && it.m.visible) {
-        const si = it.s < 0 ? 0 : 1;
-        if (Math.abs(x) < Math.abs(best[si])) best[si] = x;
-      }
-    });
+    cb.updateTunnel(pos, (d) => this.inTunnelAt(d, pos), best);
+    cb.updateCarCulling(this.eyePos.x);
 
     let near = false;
     [cb.stA, cb.stB].forEach((s) => {
@@ -2800,7 +2888,15 @@ export class GameEngine {
       if (Math.abs(x) < 30) near = true;
     });
 
-    cb.trestle.update(this.GT, dt, pos, speed, this.trestleShow, (x) => !this.inTunnelAt(FORWARD_X * x, pos), settings.effectsReduced(), this.trestleOutside);
+    const fpRainLevel =
+      this.freePlay && this.trestleOutside > 0.01
+        ? this.freePlayCtrl.weather === 'rain'
+          ? 1.0
+          : this.freePlayCtrl.weather === 'fog'
+          ? 0.25
+          : 0
+        : this.trestleOutside;
+    cb.trestle.update(this.GT, dt, pos, speed, this.trestleShow, (x) => !this.inTunnelAt(FORWARD_X * x, pos), settings.effectsReduced(), fpRainLevel);
     if (!this.freePlay && this.trestleOutside > 0.4 && !this.trestleBadgeChecked) {
       this.trestleBadgeChecked = true; // once per ride, not every frame (it reads saved data)
       unlockAchievement('trestle_cross');
@@ -2811,15 +2907,24 @@ export class GameEngine {
       if (!this.fogBase) this.fogBase = { color: fog.color.clone(), near: fog.near, far: fog.far };
       const k = this.trestleOutside;
       fog.color.lerpColors(this.fogBase.color, TRESTLE_FOG, k);
-      fog.near = this.fogBase.near + 5 * k;
-      fog.far = this.fogBase.far + 55 * k;
+      const weatherFogScale = this.freePlay && this.freePlayCtrl.weather === 'fog' ? 0.55 : 1.0;
+      fog.near = (this.fogBase.near + 5 * k) * weatherFogScale;
+      fog.far = (this.fogBase.far + 55 * k) * weatherFogScale;
     }
     audioEngine.setOpenAir(this.phase === 'trial' ? 0 : this.trestleOutside);
+
+    // Passing-train exterior car-window light sweep (reuses existing outLights; zero added PointLights)
+    const passingSweep =
+      cb.passingTrain.active && !settings.effectsReduced() && Math.abs(cb.passingTrain.group.position.x) < 38
+        ? 0.42 * (0.5 + 0.5 * Math.sin(this.GT * 26))
+        : 0;
 
     cb.outLights.forEach((l, i) => {
       l.position.x = best[i];
       const f = Math.max(0, Math.min(1, 1 - Math.abs(best[i]) / 3.5));
-      l.intensity = cb.worldGroup.visible && !(i === 0 && near) ? 0.9 * f * Math.max(0, Math.min(1, speed / 4.0)) : 0;
+      const baseIntensity =
+        cb.worldGroup.visible && !(i === 0 && near) ? 0.9 * f * Math.max(0, Math.min(1, speed / 4.0)) : 0;
+      l.intensity = cb.worldGroup.visible ? Math.min(1.15, baseIntensity + (i === 1 ? passingSweep : passingSweep * 0.55)) : 0;
     });
   }
 
@@ -2827,9 +2932,13 @@ export class GameEngine {
     const cb = this.carBuilder;
     const off = this.GT < this.flickerUntil;
     const k = off ? 0 : this.dim;
+    const mood = this.freePlay ? FREE_PLAY_LIGHTING_PROFILES[this.freePlayCtrl.lighting] : FREE_PLAY_LIGHTING_PROFILES.midnight;
 
-    cb.carLights.forEach((l) => (l.intensity = 0.55 * k * (1 - this.tier * 0.08)));
-    cb.hemiLight.intensity = off ? 0.05 : 0.65 * (0.55 + 0.45 * k) * (1 - this.tier * 0.07);
+    cb.carLights.forEach((l) => {
+      l.intensity = 0.55 * k * (1 - this.tier * 0.08) * mood.carIntensity;
+      l.color.setHex(mood.carTintHex);
+    });
+    cb.hemiLight.intensity = off ? 0.05 : 0.65 * (0.55 + 0.45 * k) * (1 - this.tier * 0.07) * mood.hemiIntensity;
     const tube = this.tubeFlicker && this.GT < this.tubeFlicker.until ? this.tubeFlicker.i : -1;
     const ambientTube = this.ambientHorror.stutterTubeIndex;
     cb.lightSegs.forEach(
@@ -2866,15 +2975,15 @@ export class GameEngine {
     this.bulbOut[nearby[Math.floor(Math.random() * nearby.length)]] = this.GT + a + Math.random() * (b - a);
   }
 
-  // Kinematic helpers
+  // Kinematic helpers (delegated to rideProgression.ts)
   /** Top speed (m/s): faster in Nightmare. */
   public get topSpeed(): number {
-    return V * (this.nightmare ? NIGHTMARE.speed : 1);
+    return topSpeedFor(this.nightmare);
   }
 
   /** Seconds at top speed between stations: shorter in Nightmare. */
   public cruiseOf(s: SegmentDef): number {
-    return (s.cruise || 26) * (this.nightmare ? NIGHTMARE.cruise : 1);
+    return cruiseDurationOf(s, this.nightmare);
   }
 
   /**
@@ -2883,48 +2992,26 @@ export class GameEngine {
    * spare, never less than the old 10 s.
    */
   public lastChanceOf(s: SegmentDef): number {
-    const L = this.segLen(s);
-    return L - Math.max(TD + 4, Math.min(GameEngine.MIN_NOTICE, L - 12));
+    return lastAnomalyChanceOf(s, this.nightmare, GameEngine.MIN_NOTICE);
   }
 
   /** Seconds an anomaly is guaranteed to stay before the doors, on a stretch long enough for it. */
-  public static MIN_NOTICE = 15;
+  public static MIN_NOTICE = MIN_ANOMALY_NOTICE_SEC;
 
   public segLen(s: SegmentDef): number {
-    return TA + this.cruiseOf(s) + TD;
+    return segmentLengthOf(s, this.nightmare);
   }
 
   public segDist(s: SegmentDef): number {
-    const V = this.topSpeed;
-    return V * (TA / 2 + this.cruiseOf(s) + TD / 2);
+    return segmentDistanceOf(s, this.nightmare);
   }
 
   private segVel(s: SegmentDef, t: number): number {
-    const V = this.topSpeed;
-    const C = this.cruiseOf(s);
-    if (t < TA) return V * this.smooth(t / TA);
-    if (t < TA + C) return V;
-    if (t < TA + C + TD) return V * (1 - this.smooth((t - TA - C) / TD));
-    return 0;
+    return segmentVelocityAt(s, t, this.nightmare);
   }
 
   private segPos(s: SegmentDef, t: number): number {
-    const V = this.topSpeed;
-    const C = this.cruiseOf(s);
-    if (t <= TA) {
-      const u = t / TA;
-      return V * TA * (u * u * u - (u * u * u * u) / 2);
-    }
-    let p = (V * TA) / 2;
-    if (t <= TA + C) return p + V * (t - TA);
-    p += V * C;
-    const u = Math.min(1, (t - TA - C) / TD);
-    return p + V * TD * (u - (u * u * u - (u * u * u * u) / 2));
-  }
-
-  private smooth(x: number): number {
-    x = Math.max(0, Math.min(1, x));
-    return x * x * (3 - 2 * x);
+    return segmentPositionAt(s, t, this.nightmare);
   }
 
   public setMoveInput(fwd: number, right: number) {
@@ -2935,25 +3022,17 @@ export class GameEngine {
   private findSeatInView(blockedAt: number): BenchSeat | null {
     if (this.standingEyeHeight !== null || this.tutorial || this.handsBusy) return null;
     if (this.phase !== 'ride' && this.phase !== 'stop') return null;
-    const { origin, direction } = this.raycaster.ray;
-    if (Math.abs(direction.z) < 0.1) return null;
-    const seat = this.carBuilder.seats[this.currentCarIndex].find(({ center, halfWidth }) => {
-      const distance = (center.z - origin.z) / direction.z;
-      if (distance <= 0 || distance > 1.7 || distance > blockedAt) return false;
-      const y = origin.y + distance * direction.y;
-      const x = origin.x + distance * direction.x;
-      return y >= 0.35 && y <= 1.02 && Math.abs(x - center.x) < halfWidth;
-    });
-    if (!seat) return null;
-
-    // Reserve scripted passenger seats even before they appear so a spawn never overlaps the player.
     const cb = this.carBuilder;
-    const reserved = cb.getAllPassengers().some((p) => {
-      if (p.standing || (this.freePlay && (cb.parents.includes(p) || p === cb.extraPerson))) return false;
-      const pos = p.g.getWorldPosition(this.tmpVec1);
-      return Math.abs(pos.x - seat.center.x) < seat.halfWidth && Math.sign(pos.z) === Math.sign(seat.center.z);
+    return selectSeatInView({
+      ray: this.raycaster.ray,
+      seats: cb.seats[this.currentCarIndex],
+      blockedAt,
+      allPassengers: cb.getAllPassengers(),
+      parents: cb.parents,
+      extraPerson: cb.extraPerson,
+      freePlay: this.freePlay,
+      scratchPos: this.tmpVec1,
     });
-    return reserved ? null : seat;
   }
 
   private standUp() {
@@ -2962,7 +3041,7 @@ export class GameEngine {
     const prevY = this.eyePos.y;
     const prevZ = this.eyePos.z;
     this.eyePos.y = this.standingEyeHeight;
-    this.eyePos.z = Math.sign(this.eyePos.z) * 0.58;
+    this.eyePos.z = Math.sign(this.eyePos.z) * STAND_AISLE_Z;
     this.standingEyeHeight = null;
     if (settings.effectsReduced()) {
       this.seatEaseOffset.x = this.seatEaseOffset.y = this.seatEaseOffset.z = 0;
@@ -2988,7 +3067,7 @@ export class GameEngine {
     const prevY = this.eyePos.y;
     const prevZ = this.eyePos.z;
     this.standingEyeHeight = this.eyePos.y;
-    this.eyePos.set(seat.center.x, 1.08, seat.center.z);
+    this.eyePos.set(seat.center.x, SEAT_EYE_HEIGHT, seat.center.z);
     if (settings.effectsReduced()) {
       this.seatEaseOffset.x = this.seatEaseOffset.y = this.seatEaseOffset.z = 0;
     } else {
@@ -3046,14 +3125,14 @@ export class GameEngine {
    */
   public freePlayJumpToStop(stopNumber: number): boolean {
     if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
-    const idx = SEGS.findIndex((s) => !s.b && s.stop === stopNumber);
+    const idx = FreePlayController.findStopSegmentIndex(stopNumber);
     if (idx < 0) return false;
     this.Q = [];
-    this.freePlayCruiseHold = false;
+    this.freePlayCtrl.cruiseHold = false;
     this.doorTarget = 0;
     this.doorOpen = 0;
     this.startSegment(idx);
-    if (this.freePlayTrestleOverride) {
+    if (this.freePlayCtrl.trestleOverride) {
       this.carBuilder.stA.setOpenAir(true);
       this.carBuilder.stB.setOpenAir(true);
     }
@@ -3065,48 +3144,129 @@ export class GameEngine {
   /** Free Play: hold steady cruising speed or resume normal station progression. */
   public toggleFreePlayCruiseHold(): boolean {
     if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
-    this.freePlayCruiseHold = !this.freePlayCruiseHold;
-    if (this.freePlayCruiseHold && this.phase === 'stop') {
-      // If currently stopped at a station, depart smoothly into the next stretch and hold cruise
-      const nextIdx = this.segIdx + 1 < SEGS.length ? this.segIdx + 1 : 0;
-      const targetIdx = SEGS[nextIdx]?.b && nextIdx + 1 < SEGS.length ? nextIdx + 1 : nextIdx;
+    this.freePlayCtrl.cruiseHold = !this.freePlayCtrl.cruiseHold;
+    if (this.freePlayCtrl.cruiseHold && this.phase === 'stop') {
+      const targetIdx = FreePlayController.nextNonFalseSegmentIndex(this.segIdx);
       this.Q = [];
       this.doorTarget = 0;
       this.startSegment(targetIdx);
       this.ts = TA + 1;
-    } else if (this.freePlayCruiseHold && this.phase === 'ride' && this.seg) {
+    } else if (this.freePlayCtrl.cruiseHold && this.phase === 'ride' && this.seg) {
       const maxCruiseTs = TA + Math.max(1, this.cruiseOf(this.seg) - 2);
       if (this.ts < TA) this.ts = TA;
       if (this.ts > maxCruiseTs) this.ts = maxCruiseTs;
     }
-    this.setHint(this.freePlayCruiseHold ? 'Cruise hold active — endless ride.' : 'Resumed station schedule.', 2.2);
+    this.setHint(this.freePlayCtrl.cruiseHold ? 'Cruise hold active — endless ride.' : 'Resumed station schedule.', 2.2);
     this.notifyUI();
-    return this.freePlayCruiseHold;
+    return this.freePlayCtrl.cruiseHold;
   }
 
   /** Free Play: toggle scenic elevated trestle vista, cleanly restoring tunnel state when turned off. */
   public toggleFreePlayTrestle(): boolean {
     if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
-    this.freePlayTrestleOverride = !this.freePlayTrestleOverride;
-    const onG = routeManager.routeId === 'G';
-    const seg = this.seg;
-    const naturalA = onG && !!seg && seg.stop === 13;
-    const naturalB = onG && !!seg && seg.stop === 12 && !seg.b;
-    this.carBuilder.stA.setOpenAir(this.freePlayTrestleOverride || naturalA);
-    this.carBuilder.stB.setOpenAir(this.freePlayTrestleOverride || naturalB);
+    this.freePlayCtrl.trestleOverride = !this.freePlayCtrl.trestleOverride;
+    const { stationAOpenAir, stationBOpenAir } = FreePlayController.resolveOpenAirState(
+      routeManager.routeId,
+      this.seg,
+      this.freePlayCtrl.trestleOverride
+    );
+    this.carBuilder.stA.setOpenAir(stationAOpenAir);
+    this.carBuilder.stB.setOpenAir(stationBOpenAir);
     this.setHint(
-      this.freePlayTrestleOverride ? 'Scenic trestle vista enabled.' : 'Returned to subterranean tunnel.',
+      this.freePlayCtrl.trestleOverride ? 'Scenic trestle vista enabled.' : 'Returned to subterranean tunnel.',
       2.2,
     );
     this.notifyUI();
-    return this.freePlayTrestleOverride;
+    return this.freePlayCtrl.trestleOverride;
   }
 
   /** Free Play: toggle HUD & dock visibility for uncluttered viewing/photos (H key). */
   public toggleFreePlayHud(): boolean {
     if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
-    this.freePlayHudHidden = !this.freePlayHudHidden;
+    this.freePlayCtrl.hudHidden = !this.freePlayCtrl.hudHidden;
     this.notifyUI();
-    return this.freePlayHudHidden;
+    return this.freePlayCtrl.hudHidden;
+  }
+
+  /** Free Play 2.0: switch interior & trestle sky lighting mood (strictly no-op in Story Mode). */
+  public setFreePlayLighting(preset: FreePlayLighting): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayCtrl.lighting = preset;
+    const profile = FREE_PLAY_LIGHTING_PROFILES[preset];
+    this.carBuilder.trestle.setSkyTheme(profile.skyViolet, profile.skyNavy, profile.skyHaze);
+    this.applyLighting();
+    this.setHint(`Lighting: ${profile.label}.`, 1.8);
+    this.notifyUI();
+    return true;
+  }
+
+  /** Free Play 2.0: switch exterior weather (clear / rain / fog; strictly no-op in Story Mode). */
+  public setFreePlayWeather(preset: FreePlayWeather): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayCtrl.weather = preset;
+    const labels: Record<FreePlayWeather, string> = { clear: 'Clear night', rain: 'Steady rain', fog: 'Heavy mist' };
+    this.setHint(`Weather: ${labels[preset]}.`, 1.8);
+    this.notifyUI();
+    return true;
+  }
+
+  /** Free Play 2.0: control commuter crowd density without touching Story Mode characters. */
+  public setFreePlayCrowd(preset: FreePlayCrowd): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayCtrl.crowd = preset;
+    const cb = this.carBuilder;
+    if (preset === 'empty') {
+      cb.strangers.forEach((p) => (p.g.visible = false));
+      cb.crowd.forEach((p) => (p.g.visible = false));
+      cb.carAPassengers.forEach((p) => (p.g.visible = false));
+      cb.carCPassengers.forEach((p) => (p.g.visible = false));
+    } else if (preset === 'normal') {
+      cb.strangers.forEach((p) => (p.g.visible = true));
+      cb.crowd.forEach((p, idx) => (p.g.visible = idx < 2));
+      cb.carAPassengers.forEach((p) => (p.g.visible = true));
+      cb.carCPassengers.forEach((p) => (p.g.visible = true));
+    } else {
+      cb.strangers.forEach((p) => (p.g.visible = true));
+      cb.crowd.forEach((p) => (p.g.visible = true));
+      cb.carAPassengers.forEach((p) => (p.g.visible = true));
+      cb.carCPassengers.forEach((p) => (p.g.visible = true));
+    }
+    this.setHint(`Crowd density: ${preset}.`, 1.8);
+    this.notifyUI();
+    return true;
+  }
+
+  /** Free Play 2.0: adjust ambient train audio mix (restored to 1.0 on ride exit). */
+  public setFreePlayAudioMix(mix: FreePlayAudioMix): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayCtrl.audioMix = mix;
+    audioEngine.setBedLevel(FREE_PLAY_AUDIO_MIX_LEVELS[mix], 0.25);
+    this.notifyUI();
+    return true;
+  }
+
+  /** Free Play 2.0: toggle optional Polaroid composition guides (rule of thirds / center). */
+  public setFreePlayPhotoGuide(guide: FreePlayPhotoGuide): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayCtrl.photoGuide = guide;
+    this.notifyUI();
+    return true;
+  }
+
+  /** Free Play 2.0: opt-in to strictly observational ambient horror encounters (san=100, sus=0, off-record). */
+  public toggleFreePlayAmbientHorror(): boolean {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return false;
+    this.freePlayCtrl.ambientHorrorEnabled = !this.freePlayCtrl.ambientHorrorEnabled;
+    if (!this.freePlayCtrl.ambientHorrorEnabled) {
+      this.ambientHorror.clearActive(this.ambientCallbacks);
+    }
+    this.setHint(
+      this.freePlayCtrl.ambientHorrorEnabled
+        ? 'Ambient encounters enabled (observational only).'
+        : 'Ambient encounters disabled.',
+      2.2
+    );
+    this.notifyUI();
+    return this.freePlayCtrl.ambientHorrorEnabled;
   }
 }

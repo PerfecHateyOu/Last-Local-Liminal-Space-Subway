@@ -13,8 +13,15 @@ import {
   SENSITIVITY_RANGE,
   type ScreenEffects,
   type GraphicsQuality,
+  type SubtitleSize,
 } from '../settings';
+import {
+  REBINDABLE_ACTIONS,
+  formatKeyCode,
+  type ActionId,
+} from '../input/keyBindings';
 import { haptics } from '../game/haptics';
+import { exportSaveBundle, importSaveBundle, isSaveReadOnly } from '../game/saveManager';
 import { useEscape } from '../ui/escape';
 import { Overlay } from '../ui/Overlay';
 
@@ -30,9 +37,15 @@ const EFFECTS: Array<{ value: ScreenEffects; label: string }> = [
 ];
 
 const QUALITY_OPTIONS: Array<{ value: GraphicsQuality; label: string }> = [
+  { value: 'auto', label: 'Auto' },
   { value: 'low', label: 'Low' },
   { value: 'medium', label: 'Medium' },
   { value: 'high', label: 'High' },
+];
+
+const SUBTITLE_SIZES: Array<{ value: SubtitleSize; label: string }> = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'large', label: 'Large' },
 ];
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
@@ -99,12 +112,47 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
   const [vibrate, setVibrate] = React.useState(haptics.enabled);
   const [confirmErase, setConfirmErase] = React.useState(false);
   const [erased, setErased] = React.useState(false);
+  const [backupNote, setBackupNote] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const [dataTick, setDataTick] = React.useState(0);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const [showKeybinds, setShowKeybinds] = React.useState(false);
+  const [rebinding, setRebinding] = React.useState<ActionId | null>(null);
+  const [rebindNote, setRebindNote] = React.useState<string | null>(null);
   // Counted when the confirmation opens, so it names exactly what will go.
-  const saved = React.useMemo(() => savedProgress(), [confirmErase, erased]);
+  const saved = React.useMemo(() => savedProgress(), [confirmErase, erased, dataTick]);
+  const saveReadOnly = isSaveReadOnly();
   const canVibrate = isTouch && haptics.supported;
-  // Esc closes the panel (Overlay), or first cancels the erase confirmation if it's open.
-  useEscape(() => setConfirmErase(false), confirmErase);
+  // Esc closes the panel (Overlay), or first cancels rebinding or the erase confirmation.
+  useEscape(() => setRebinding(null), rebinding !== null);
+  useEscape(() => setConfirmErase(false), confirmErase && rebinding === null);
   const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+  React.useEffect(() => {
+    if (!rebinding) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        setRebinding(null);
+        setRebindNote('Cancelled.');
+        return;
+      }
+      const res = settings.rebindKey(rebinding, e.code);
+      if (res.rejected) {
+        setRebindNote(res.rejected);
+        return;
+      }
+      if (res.swappedWith) {
+        const swappedLabel = REBINDABLE_ACTIONS.find((a) => a.id === res.swappedWith)?.label ?? res.swappedWith;
+        setRebindNote(`Bound to ${formatKeyCode(e.code)} (swapped with ${swappedLabel}).`);
+      } else {
+        setRebindNote(`Bound to ${formatKeyCode(e.code)}.`);
+      }
+      setRebinding(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [rebinding]);
 
   // One line: what these are, then what they're doing right now.
   const effectsOn = !settings.effectsReduced();
@@ -184,6 +232,71 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                 onChange={(v) => settings.set({ showHints: v })}
               />
             )}
+            {!isTouch && (
+              <div className="pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowKeybinds((v) => !v);
+                      setRebinding(null);
+                    }}
+                    aria-expanded={showKeybinds}
+                    className="text-xs font-bold uppercase tracking-[0.1em] text-g-line hover:text-g-line-hi transition-colors"
+                  >
+                    {showKeybinds ? 'Hide keyboard bindings' : 'Remap keyboard controls'}
+                  </button>
+                  {showKeybinds && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        settings.resetKeyBindings();
+                        setRebinding(null);
+                        setRebindNote('Restored default keys.');
+                      }}
+                      className="text-xs font-semibold text-dim hover:text-cream transition-colors"
+                    >
+                      Reset defaults
+                    </button>
+                  )}
+                </div>
+                {showKeybinds && (
+                  <div
+                    data-testid="keybindings-editor"
+                    data-rebinding={rebinding ? 'true' : undefined}
+                    className="mt-2 space-y-1.5 rounded bg-black/40 border border-white/10 p-2.5"
+                  >
+                    {rebindNote && (
+                      <p role="status" className="text-xs text-warn-hi pb-1">
+                        {rebindNote}
+                      </p>
+                    )}
+                    {REBINDABLE_ACTIONS.map((act) => {
+                      const listening = rebinding === act.id;
+                      return (
+                        <div key={act.id} className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-cream/90">{act.label}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRebinding(listening ? null : act.id);
+                              setRebindNote(listening ? null : `Press any key for "${act.label}" (Esc cancels).`);
+                            }}
+                            className={`min-w-[5.25rem] px-2.5 py-1 rounded font-mono text-xs font-bold border transition-colors ${
+                              listening
+                                ? 'bg-warn text-[#141007] border-warn-hi'
+                                : 'bg-white/5 text-cream border-white/20 hover:border-g-line'
+                            }`}
+                          >
+                            {listening ? 'Press key…' : formatKeyCode(s.keyBindings[act.id])}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </Section>
 
           <Section title="Audio">
@@ -251,6 +364,68 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                 Screen tearing, breathing and heartbeat line. {effectsNote}
               </p>
             </div>
+            <Slider
+              id="set-camera-shake"
+              label="Train camera shake"
+              value={s.cameraShake}
+              min={0}
+              max={1}
+              step={0.05}
+              display={effectsOn ? pct(s.cameraShake) : 'Off'}
+              onChange={(v) => settings.set({ cameraShake: v })}
+            />
+            <Slider
+              id="set-head-bob"
+              label="Head-bob & ride sway"
+              value={s.headBob}
+              min={0}
+              max={1}
+              step={0.05}
+              display={effectsOn ? pct(s.headBob) : 'Off'}
+              onChange={(v) => settings.set({ headBob: v })}
+            />
+            <div>
+              <div id="set-sub-size-label" className="text-sm text-cream font-semibold mb-1.5">
+                Subtitle size
+              </div>
+              <div
+                role="radiogroup"
+                aria-labelledby="set-sub-size-label"
+                className="grid grid-cols-2 gap-1 p-1 rounded bg-black/40 border border-white/10"
+              >
+                {SUBTITLE_SIZES.map((o) => {
+                  const on = s.subtitleSize === o.value;
+                  return (
+                    <button
+                      key={o.value}
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => settings.set({ subtitleSize: o.value })}
+                      className={`py-2 px-2 rounded text-xs sm:text-sm transition-colors inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
+                        on
+                          ? 'bg-g-line text-g-line-ink font-black ring-2 ring-inset ring-g-line-ink/40'
+                          : 'text-cream font-semibold hover:bg-white/10 active:translate-y-px'
+                      }`}
+                    >
+                      {on && <CheckIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      {o.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <Check
+              label="Subtitle backdrop"
+              hint="Dark box behind HUD captions for stronger contrast over bright tunnel or station tiles."
+              checked={s.subtitleBackdrop}
+              onChange={(v) => settings.set({ subtitleBackdrop: v })}
+            />
+            <Check
+              label="Visual audio cues"
+              hint="Show compact text cues for door chimes, brake squeal, passing trains, and distant knocks."
+              checked={s.visualAudioCues}
+              onChange={(v) => settings.set({ visualAudioCues: v })}
+            />
             {canVibrate && (
               <Check
                 label="Vibrate for catches"
@@ -273,7 +448,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                 role="radiogroup"
                 aria-labelledby="set-quality-label"
                 aria-describedby="set-quality-note"
-                className="grid grid-cols-3 gap-1 p-1 rounded bg-black/40 border border-white/10"
+                className="grid grid-cols-4 gap-1 p-1 rounded bg-black/40 border border-white/10"
               >
                 {QUALITY_OPTIONS.map((o) => {
                   const on = s.graphicsQuality === o.value;
@@ -296,7 +471,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                 })}
               </div>
               <p id="set-quality-note" className="mt-1.5 text-xs text-dim leading-snug">
-                Scales render resolution and decorative exterior props. Anomalies and cues stay identical.
+                Auto scales resolution and decorative props to keep frame times steady; Low, Medium, and High stay locked. Anomalies and cues never change.
               </p>
             </div>
             {fullscreenSupported() && (
@@ -331,6 +506,77 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
           </Section>
 
           <Section title="Data">
+            {saveReadOnly && (
+              <p role="status" className="text-xs text-warn-hi leading-snug rounded bg-warn/10 border border-warn/40 p-2.5">
+                Save storage is in read-only safe mode because it contains data from a newer schema version. Existing progress is protected.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const bundle = exportSaveBundle();
+                    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    const stamp = new Date().toISOString().slice(0, 10);
+                    a.href = url;
+                    a.download = `last-local-backup-${stamp}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    setBackupNote({ ok: true, text: 'Exported JSON backup file.' });
+                  } catch {
+                    setBackupNote({ ok: false, text: 'Could not export backup on this browser.' });
+                  }
+                }}
+                className="flex-1 min-w-[8rem] py-2 px-3 rounded border border-white/20 hover:border-g-line text-cream text-xs font-bold transition-colors"
+              >
+                Export backup
+              </button>
+              <button
+                type="button"
+                disabled={saveReadOnly}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 min-w-[8rem] py-2 px-3 rounded border border-white/20 hover:border-g-line disabled:opacity-40 disabled:cursor-not-allowed text-cream text-xs font-bold transition-colors"
+              >
+                Import backup
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                aria-label="Import Last Local save backup"
+                className="sr-only"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  try {
+                    const text = await file.text();
+                    const res = importSaveBundle(text);
+                    if (res.ok) {
+                      settings.reloadFromStorage();
+                      setErased(false);
+                      setDataTick((n) => n + 1);
+                    }
+                    setBackupNote({ ok: res.ok, text: res.message });
+                  } catch {
+                    setBackupNote({ ok: false, text: 'Could not read that file.' });
+                  }
+                }}
+              />
+            </div>
+            {backupNote && (
+              <p
+                role="status"
+                className={`text-xs font-semibold ${backupNote.ok ? 'text-g-line' : 'text-bad-hi'}`}
+              >
+                {backupNote.text}
+              </p>
+            )}
             {erased ? (
               <p role="status" className="text-sm text-g-line font-semibold">
                 Saved progress erased.
@@ -343,8 +589,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                   Your Case Files, endings, tapes, prints, badges and finished rides on this device. Settings are kept.
                 </p>
                 <button
+                  disabled={saveReadOnly}
                   onClick={() => setConfirmErase(true)}
-                  className="w-full py-2.5 px-4 rounded border border-bad/70 text-bad-hi hover:bg-bad/10 hover:border-bad-hi active:translate-y-px font-bold text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-bad-hi"
+                  className="w-full py-2.5 px-4 rounded border border-bad/70 text-bad-hi hover:bg-bad/10 hover:border-bad-hi disabled:opacity-40 disabled:cursor-not-allowed active:translate-y-px font-bold text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-bad-hi"
                 >
                   Erase saved progress
                 </button>

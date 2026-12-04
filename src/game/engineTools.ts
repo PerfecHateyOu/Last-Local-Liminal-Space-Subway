@@ -150,6 +150,7 @@ export function takePolaroidPhoto(G: GameEngine) {
     G.setHint("Out of film.", 2.5);
   }
   const seg = G.seg;
+  const stationName = seg ? routeManager.getStopName(seg.stop) : routeManager.getStopName(G.bandStop);
   const photo = polaroidManager.snapPhoto(
     G.scene,
     G.camera,
@@ -160,7 +161,11 @@ export function takePolaroidPhoto(G: GameEngine) {
     G.GT,
     seg && G.phase === "ride" ? G.segIdx : -1,
     seg ? `${seg.stop}${seg.b ? "b" : ""}` : "",
-    { unlimitedFilm: G.freePlay },
+    {
+      unlimitedFilm: G.freePlay,
+      stationName,
+      source: G.freePlay ? "freeplay" : "story",
+    },
   );
   if (!photo) return null;
   G.nextShotAt = G.GT + SHUTTER_COOLDOWN;

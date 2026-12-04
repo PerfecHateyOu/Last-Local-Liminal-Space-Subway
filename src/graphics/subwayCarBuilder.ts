@@ -121,7 +121,11 @@ export class SubwayCarBuilder {
   private poolFade: number[] = [];
   private readonly lightWorld: THREE.Vector3[] = [];
   private readonly lightOrder: number[] = [];
+  private readonly lightDistSq: number[] = [];
+  private readonly wantedSlots: number[] = [];
   private readonly tmpV = new THREE.Vector3();
+  private readonly instDummy = new THREE.Object3D();
+  private readonly hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
   public hemiLight!: THREE.HemisphereLight;
   public ambLight!: THREE.AmbientLight;
   public outLights: THREE.PointLight[] = [];
@@ -135,7 +139,20 @@ export class SubwayCarBuilder {
   public acrossAds: AdObject[] = [];
   public nearAds: AdObject[] = [];
   public maps: RouteMapObject[] = [];
-  public tunnelItems: Array<{ m: THREE.Mesh; base: number; s: number; light?: boolean }> = [];
+  public tunnelItems: Array<{
+    m: THREE.Object3D;
+    base: number;
+    s: number;
+    light?: boolean;
+    instKind: 'light' | 'pier' | 'sig';
+    instIdx: number;
+    lensIdx?: number;
+  }> = [];
+  private tunnelLightsInst: THREE.InstancedMesh | null = null;
+  private tunnelPiersInst: THREE.InstancedMesh | null = null;
+  private tunnelSigBodyInst: THREE.InstancedMesh | null = null;
+  private tunnelSigAmberInst: THREE.InstancedMesh | null = null;
+  private tunnelSigGreenInst: THREE.InstancedMesh | null = null;
   public tunnelLength: number = 84;
   /** The two long tunnel walls; the engine slides them to make the tunnel mouth. */
   public tunnelWalls: THREE.Mesh[] = [];
@@ -190,6 +207,7 @@ export class SubwayCarBuilder {
       l.visible = false; // stays in its car for position and game logic; not rendered
       this.lightWorld.push(new THREE.Vector3());
       this.lightOrder.push(this.lightOrder.length);
+      this.lightDistSq.push(Infinity);
     });
     for (let i = 0; i < SubwayCarBuilder.LIGHT_POOL_SIZE; i++) {
       const pl = new THREE.PointLight(0xfff0d4, 0, 9.5, 1.6);
@@ -204,21 +222,26 @@ export class SubwayCarBuilder {
   public updateLightPool(camWorld: THREE.Vector3, dt: number) {
     const n = this.carLights.length;
     if (!n || !this.lightPool.length) return;
-    const lit = (i: number) => {
-      const p = this.carLights[i].parent;
-      return !!p && p.visible;
-    };
     for (let i = 0; i < n; i++) {
-      this.carLights[i].getWorldPosition(this.lightWorld[i]);
+      const l = this.carLights[i];
+      const p = l.parent;
+      l.getWorldPosition(this.lightWorld[i]);
       this.lightOrder[i] = i;
+      this.lightDistSq[i] = p && p.visible ? this.lightWorld[i].distanceToSquared(camWorld) : Infinity;
     }
-    const d = (i: number) => (lit(i) ? this.lightWorld[i].distanceToSquared(camWorld) : Infinity);
-    this.lightOrder.sort((a, b) => d(a) - d(b));
+    this.lightOrder.sort((a, b) => this.lightDistSq[a] - this.lightDistSq[b]);
     const K = this.lightPool.length;
-    const wanted = this.lightOrder.slice(0, K).filter((i) => d(i) < Infinity);
+    this.wantedSlots.length = 0;
+    for (let i = 0; i < K && i < n; i++) {
+      const idx = this.lightOrder[i];
+      if (this.lightDistSq[idx] < Infinity) this.wantedSlots.push(idx);
+    }
     // Pool lights keep slots that are still wanted; free ones take the new slots and fade in.
-    for (let p = 0; p < K; p++) if (!wanted.includes(this.poolSlot[p])) this.poolSlot[p] = -1;
-    for (const slot of wanted) {
+    for (let p = 0; p < K; p++) {
+      if (!this.wantedSlots.includes(this.poolSlot[p])) this.poolSlot[p] = -1;
+    }
+    for (let w = 0; w < this.wantedSlots.length; w++) {
+      const slot = this.wantedSlots[w];
       if (this.poolSlot.includes(slot)) continue;
       const free = this.poolSlot.indexOf(-1);
       if (free < 0) break;
@@ -685,20 +708,45 @@ export class SubwayCarBuilder {
     const mTunnelConduit = new THREE.MeshLambertMaterial({ color: 0x161918 });
     const mThirdRail = new THREE.MeshLambertMaterial({ color: 0x2a2722 });
     const mTunnelLight = new THREE.MeshBasicMaterial({ color: 0xffd896 });
+    const mSigAmber = new THREE.MeshBasicMaterial({ color: 0xdf8c18 });
+    const mSigGreen = new THREE.MeshBasicMaterial({ color: 0x2e7d32 });
 
+    const wallGeo = new THREE.BoxGeometry(400, 3.4, 0.1);
     const conduitGeo = new THREE.BoxGeometry(400, 0.06, 0.06);
     const thirdRailGeo = new THREE.BoxGeometry(400, 0.08, 0.14);
 
+    // Instanced meshes collapse 104 individual scrolling tunnel meshes into 5 draw calls.
+    this.tunnelLightsInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.36, 0.1, 0.06), mTunnelLight, 24);
+    this.tunnelPiersInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 3.3, 0.2), mTunnelColumn, 56);
+    this.tunnelSigBodyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.14, 0.28, 0.12), mTunnelColumn, 12);
+    this.tunnelSigAmberInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.08, 0.04), mSigAmber, 6);
+    this.tunnelSigGreenInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.08, 0.04), mSigGreen, 6);
+    this.tunnelLightsInst.frustumCulled = false;
+    this.tunnelPiersInst.frustumCulled = false;
+    this.tunnelSigBodyInst.frustumCulled = false;
+    this.tunnelSigAmberInst.frustumCulled = false;
+    this.tunnelSigGreenInst.frustumCulled = false;
+    this.tunnelGroup.add(
+      this.tunnelLightsInst,
+      this.tunnelPiersInst,
+      this.tunnelSigBodyInst,
+      this.tunnelSigAmberInst,
+      this.tunnelSigGreenInst,
+    );
+
+    let lightIdx = 0;
+    let pierIdx = 0;
+    let sigIdx = 0;
+    let amberIdx = 0;
+    let greenIdx = 0;
+
     [-1, 1].forEach((s) => {
-      // Group the tunnel wall with its longitudinal cable conduits & trackside third-rail cover
-      // so the entire tunnel structure shifts cleanly behind the trestle mouth together.
       const wallGroup = new THREE.Group();
       const wallZ = s > 0 ? FAR_WALL_Z : -2.55;
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(400, 3.4, 0.1), mTunnelWall);
+      const wall = new THREE.Mesh(wallGeo, mTunnelWall);
       wall.position.set(0, 1.1, wallZ);
       wallGroup.add(wall);
 
-      // Longitudinal high-voltage cable conduit runs along the tunnel wall
       const inward = s > 0 ? -0.08 : 0.08;
       for (const cy of [0.68, 2.18]) {
         const conduit = new THREE.Mesh(conduitGeo, mTunnelConduit);
@@ -706,7 +754,6 @@ export class SubwayCarBuilder {
         wallGroup.add(conduit);
       }
 
-      // Trackside wooden/steel third-rail protection board near track level
       const thirdRail = new THREE.Mesh(thirdRailGeo, mThirdRail);
       thirdRail.position.set(0, 0.06, s * 2.02);
       wallGroup.add(thirdRail);
@@ -714,35 +761,118 @@ export class SubwayCarBuilder {
       this.tunnelGroup.add(wallGroup);
       this.tunnelWalls.push(wallGroup as unknown as THREE.Mesh);
 
-      // Tunnel incandescent lights
+      // Tunnel incandescent lights (24 total)
       for (let i = 0; i < 12; i++) {
-        const fixture = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.06), mTunnelLight);
-        fixture.position.set(0, 1.78, s * 2.36);
-        this.tunnelGroup.add(fixture);
-        this.tunnelItems.push({ m: fixture, base: i * 7 + (s > 0 ? 3.5 : 0), s, light: true });
+        const proxy = new THREE.Object3D();
+        proxy.position.set(0, 1.78, s * 2.36);
+        this.tunnelItems.push({
+          m: proxy,
+          base: i * 7 + (s > 0 ? 3.5 : 0),
+          s,
+          light: true,
+          instKind: 'light',
+          instIdx: lightIdx++,
+        });
       }
 
-      // Concrete tunnel support piers
+      // Concrete tunnel support piers (56 total)
       for (let i = 0; i < 28; i++) {
-        const pier = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.3, 0.2), mTunnelColumn);
-        pier.position.set(0, 1.1, s * 2.4);
-        this.tunnelGroup.add(pier);
-        this.tunnelItems.push({ m: pier, base: i * 3 + (s > 0 ? 1.5 : 0), s });
+        const proxy = new THREE.Object3D();
+        proxy.position.set(0, 1.1, s * 2.4);
+        this.tunnelItems.push({
+          m: proxy,
+          base: i * 3 + (s > 0 ? 1.5 : 0),
+          s,
+          instKind: 'pier',
+          instIdx: pierIdx++,
+        });
       }
 
-      // Trackside signal lantern markers
-      const sigColor = s > 0 ? 0xdf8c18 : 0x2e7d32;
-      const sigLensMat = new THREE.MeshBasicMaterial({ color: sigColor });
+      // Trackside signal lantern markers (12 total; lightweight child preserves signal structure inspection)
       for (let i = 0; i < 6; i++) {
-        const sig = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.12), mTunnelColumn);
-        const lens = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.04), sigLensMat);
-        lens.position.set(0, 0.04, 0.06);
-        sig.add(lens);
-        sig.position.set(0, 1.55, s * 2.4);
-        this.tunnelGroup.add(sig);
-        this.tunnelItems.push({ m: sig, base: i * 14 + (s > 0 ? 5 : 2), s });
+        const proxy = new THREE.Object3D();
+        const lensMarker = new THREE.Object3D();
+        lensMarker.position.set(0, 0.04, 0.06);
+        proxy.add(lensMarker);
+        proxy.position.set(0, 1.55, s * 2.4);
+        this.tunnelItems.push({
+          m: proxy,
+          base: i * 14 + (s > 0 ? 5 : 2),
+          s,
+          instKind: 'sig',
+          instIdx: sigIdx++,
+          lensIdx: s > 0 ? amberIdx++ : greenIdx++,
+        });
       }
     });
+
+    this.resetTunnelVisibility();
+  }
+
+  /** Resets all instanced tunnel scenery to visible at initial rest positions (used on newGame). */
+  public resetTunnelVisibility() {
+    const tmpBest: [number, number] = [1e9, 1e9];
+    this.updateTunnel(0, () => true, tmpBest);
+  }
+
+  /**
+   * Zero-allocation per-frame tunnel scrolling: updates proxy transforms (for tests/inspection)
+   * and writes matrices directly into the 5 tunnel InstancedMeshes.
+   */
+  public updateTunnel(pos: number, inTunnelAt: (d: number) => boolean, bestOut: [number, number]) {
+    bestOut[0] = 1e9;
+    bestOut[1] = 1e9;
+    const L = this.tunnelLength;
+    const dummy = this.instDummy;
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+
+    for (let i = 0; i < this.tunnelItems.length; i++) {
+      const it = this.tunnelItems[i];
+      const d = (((it.base - pos) % L) + L) % L - L / 2;
+      const x = -d; // FORWARD_X is -1
+      const visible = inTunnelAt(d);
+      it.m.position.x = x;
+      it.m.visible = visible;
+
+      if (it.light && visible) {
+        const si = it.s < 0 ? 0 : 1;
+        if (Math.abs(x) < Math.abs(bestOut[si])) bestOut[si] = x;
+      }
+
+      if (!visible) {
+        if (it.instKind === 'light') {
+          this.tunnelLightsInst!.setMatrixAt(it.instIdx, this.hiddenMatrix);
+        } else if (it.instKind === 'pier') {
+          this.tunnelPiersInst!.setMatrixAt(it.instIdx, this.hiddenMatrix);
+        } else {
+          this.tunnelSigBodyInst!.setMatrixAt(it.instIdx, this.hiddenMatrix);
+          if (it.s > 0) this.tunnelSigAmberInst!.setMatrixAt(it.lensIdx!, this.hiddenMatrix);
+          else this.tunnelSigGreenInst!.setMatrixAt(it.lensIdx!, this.hiddenMatrix);
+        }
+        continue;
+      }
+
+      dummy.position.set(x, it.m.position.y, it.m.position.z);
+      dummy.updateMatrix();
+      if (it.instKind === 'light') {
+        this.tunnelLightsInst!.setMatrixAt(it.instIdx, dummy.matrix);
+      } else if (it.instKind === 'pier') {
+        this.tunnelPiersInst!.setMatrixAt(it.instIdx, dummy.matrix);
+      } else {
+        this.tunnelSigBodyInst!.setMatrixAt(it.instIdx, dummy.matrix);
+        dummy.position.set(x, it.m.position.y + 0.04, it.m.position.z + 0.06);
+        dummy.updateMatrix();
+        if (it.s > 0) this.tunnelSigAmberInst!.setMatrixAt(it.lensIdx!, dummy.matrix);
+        else this.tunnelSigGreenInst!.setMatrixAt(it.lensIdx!, dummy.matrix);
+      }
+    }
+
+    if (this.tunnelLightsInst) this.tunnelLightsInst.instanceMatrix.needsUpdate = true;
+    if (this.tunnelPiersInst) this.tunnelPiersInst.instanceMatrix.needsUpdate = true;
+    if (this.tunnelSigBodyInst) this.tunnelSigBodyInst.instanceMatrix.needsUpdate = true;
+    if (this.tunnelSigAmberInst) this.tunnelSigAmberInst.instanceMatrix.needsUpdate = true;
+    if (this.tunnelSigGreenInst) this.tunnelSigGreenInst.instanceMatrix.needsUpdate = true;
   }
 
   private buildStationPlatform(): StationObject {
@@ -751,6 +881,27 @@ export class SubwayCarBuilder {
 
     let activeRouteId: 'G' | 'L' | '7' = 'G';
     const theme = ROUTE_STATION_THEMES[activeRouteId];
+    const dummy = this.instDummy;
+    const addInst = (
+      parent: THREE.Object3D,
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      transforms: Array<{ x: number; y: number; z: number; ry?: number; sy?: number }>,
+    ) => {
+      const inst = new THREE.InstancedMesh(geo, mat, transforms.length);
+      for (let i = 0; i < transforms.length; i++) {
+        const t = transforms[i];
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, t.ry ?? 0, 0);
+        dummy.scale.set(1, t.sy ?? 1, 1);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      parent.add(inst);
+      return inst;
+    };
 
     // Platform tiled wall
     const tileTex = this.textureGen.createStationTileTexture(72, 5);
@@ -784,37 +935,26 @@ export class SubwayCarBuilder {
     yellowEdge.position.set(0, 0.006, -1.61);
     g.add(yellowEdge);
 
-    // Structural steel I-beam columns (recolored dynamically per route)
+    // Structural steel I-beam columns & bases (2 InstancedMeshes instead of 18 meshes)
     const colMat = new THREE.MeshLambertMaterial({ color: theme.columnHex });
-    const colGeo = new THREE.BoxGeometry(0.18, 3.0, 0.18);
-    const colBaseGeo = new THREE.BoxGeometry(0.24, 0.18, 0.24);
-    for (let x = -20; x <= 20; x += 5) {
-      const col = new THREE.Mesh(colGeo, colMat);
-      col.position.set(x, 1.5, -1.9);
-      g.add(col);
-      const base = new THREE.Mesh(colBaseGeo, colMat);
-      base.position.set(x, 0.09, -1.9);
-      g.add(base);
-    }
+    const colXs = [-20, -15, -10, -5, 0, 5, 10, 15, 20];
+    addInst(g, new THREE.BoxGeometry(0.18, 3.0, 0.18), colMat, colXs.map((x) => ({ x, y: 1.5, z: -1.9 })));
+    addInst(g, new THREE.BoxGeometry(0.24, 0.18, 0.24), colMat, colXs.map((x) => ({ x, y: 0.09, z: -1.9 })));
 
-    // Station name tablets (border repainted dynamically per route)
+    // Station name tablets (1 InstancedMesh instead of 4 meshes)
     const { texture: signTex, canvas: signCanvas } = this.textureGen.createStationSignTexture(STOPS[1], activeRouteId);
-    const signGeo = new THREE.PlaneGeometry(1.6, 0.35);
     const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-    for (let x = -15; x <= 15; x += 10) {
-      const signMesh = new THREE.Mesh(signGeo, signMat);
-      signMesh.position.set(x + 2.5, 1.75, -2.2);
-      g.add(signMesh);
-    }
+    addInst(
+      g,
+      new THREE.PlaneGeometry(1.6, 0.35),
+      signMat,
+      [-15, -5, 5, 15].map((x) => ({ x: x + 2.5, y: 1.75, z: -2.2 })),
+    );
 
-    // Station ceiling lamps (tinted per route)
+    // Station ceiling lamps (1 InstancedMesh instead of 11 meshes)
     const stationLightMat = new THREE.MeshBasicMaterial({ color: theme.lampHex });
-    const lampGeo = new THREE.BoxGeometry(1.2, 0.05, 0.12);
-    for (let x = -20; x <= 20; x += 4) {
-      const lamp = new THREE.Mesh(lampGeo, stationLightMat);
-      lamp.position.set(x, 2.8, -1.95);
-      g.add(lamp);
-    }
+    const lampXs = [-20, -16, -12, -8, -4, 0, 4, 8, 12, 16, 20];
+    addInst(g, new THREE.BoxGeometry(1.2, 0.05, 0.12), stationLightMat, lampXs.map((x) => ({ x, y: 2.8, z: -1.95 })));
 
     // Decorative platform props (benches, trash receptacles, EXIT signs, overhead LED countdown boards)
     const propsGroup = new THREE.Group();
@@ -824,71 +964,47 @@ export class SubwayCarBuilder {
     const woodMat = new THREE.MeshLambertMaterial({ color: 0x5d432c });
     const ironMat = new THREE.MeshLambertMaterial({ color: 0x262928 });
     const binMat = new THREE.MeshLambertMaterial({ color: 0x393d3b });
-    const benchSeatGeo = new THREE.BoxGeometry(1.8, 0.06, 0.32);
-    const benchBackGeo = new THREE.BoxGeometry(1.8, 0.32, 0.05);
-    const benchLegGeo = new THREE.BoxGeometry(0.06, 0.44, 0.3);
 
-    for (const bx of [-12, 0, 12]) {
-      const bench = new THREE.Group();
-      const seat = new THREE.Mesh(benchSeatGeo, woodMat);
-      seat.position.set(0, 0.44, 0);
-      const back = new THREE.Mesh(benchBackGeo, woodMat);
-      back.position.set(0, 0.68, -0.14);
-      const legL = new THREE.Mesh(benchLegGeo, ironMat);
-      legL.position.set(-0.78, 0.22, 0);
-      const legR = new THREE.Mesh(benchLegGeo, ironMat);
-      legR.position.set(0.78, 0.22, 0);
-      bench.add(seat, back, legL, legR);
-      bench.position.set(bx, 0, -2.07);
-      propsGroup.add(bench);
-    }
+    const benchXs = [-12, 0, 12];
+    addInst(propsGroup, new THREE.BoxGeometry(1.8, 0.06, 0.32), woodMat, benchXs.map((x) => ({ x, y: 0.44, z: -2.07 })));
+    addInst(propsGroup, new THREE.BoxGeometry(1.8, 0.32, 0.05), woodMat, benchXs.map((x) => ({ x, y: 0.68, z: -2.21 })));
+    addInst(
+      propsGroup,
+      new THREE.BoxGeometry(0.06, 0.44, 0.3),
+      ironMat,
+      benchXs.flatMap((x) => [
+        { x: x - 0.78, y: 0.22, z: -2.07 },
+        { x: x + 0.78, y: 0.22, z: -2.07 },
+      ]),
+    );
 
     // Cylindrical NYC subway trash receptacles
-    const binGeo = new THREE.CylinderGeometry(0.16, 0.14, 0.72, 10);
-    const binRimGeo = new THREE.CylinderGeometry(0.17, 0.17, 0.05, 10);
-    for (const tx of [-6, 6, 16]) {
-      const bin = new THREE.Mesh(binGeo, binMat);
-      bin.position.set(tx, 0.36, -2.08);
-      const rim = new THREE.Mesh(binRimGeo, ironMat);
-      rim.position.set(tx, 0.73, -2.08);
-      propsGroup.add(bin, rim);
-    }
+    const binXs = [-6, 6, 16];
+    addInst(propsGroup, new THREE.CylinderGeometry(0.16, 0.14, 0.72, 10), binMat, binXs.map((x) => ({ x, y: 0.36, z: -2.08 })));
+    addInst(propsGroup, new THREE.CylinderGeometry(0.17, 0.17, 0.05, 10), ironMat, binXs.map((x) => ({ x, y: 0.73, z: -2.08 })));
 
-    // Hanging overhead EXIT signs
+    // Hanging overhead EXIT signs + countdown clock housings & shared hanger rods
     const exitTex = this.textureGen.createStationExitSignTexture();
     const exitFaceMat = new THREE.MeshBasicMaterial({ map: exitTex });
-    const exitBoxGeo = new THREE.BoxGeometry(1.16, 0.32, 0.07);
-    const exitFaceGeo = new THREE.PlaneGeometry(1.12, 0.28);
-    const hangerGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.34, 6);
-    for (const ex of [-9, 9]) {
-      const housing = new THREE.Mesh(exitBoxGeo, ironMat);
-      housing.position.set(ex, 2.52, -1.96);
-      const face = new THREE.Mesh(exitFaceGeo, exitFaceMat);
-      face.position.set(ex, 2.52, -1.92);
-      const rodL = new THREE.Mesh(hangerGeo, ironMat);
-      rodL.position.set(ex - 0.42, 2.75, -1.96);
-      const rodR = new THREE.Mesh(hangerGeo, ironMat);
-      rodR.position.set(ex + 0.42, 2.75, -1.96);
-      propsGroup.add(housing, face, rodL, rodR);
-    }
+    const exitXs = [-9, 9];
+    addInst(propsGroup, new THREE.BoxGeometry(1.16, 0.32, 0.07), ironMat, exitXs.map((x) => ({ x, y: 2.52, z: -1.96 })));
+    addInst(propsGroup, new THREE.PlaneGeometry(1.12, 0.28), exitFaceMat, exitXs.map((x) => ({ x, y: 2.52, z: -1.92 })));
 
-    // Hanging overhead LED countdown displays (route-aware, emissive texture, zero dynamic lights)
     const countdownFaceMat = new THREE.MeshBasicMaterial({
       map: this.textureGen.createCountdownClockTexture(activeRouteId),
     });
-    const clockBoxGeo = new THREE.BoxGeometry(1.36, 0.42, 0.1);
-    const clockFaceGeo = new THREE.PlaneGeometry(1.28, 0.36);
-    for (const cx of [-3, 14]) {
-      const box = new THREE.Mesh(clockBoxGeo, ironMat);
-      box.position.set(cx, 2.5, -1.92);
-      const face = new THREE.Mesh(clockFaceGeo, countdownFaceMat);
-      face.position.set(cx, 2.5, -1.865);
-      const rod = new THREE.Mesh(hangerGeo, ironMat);
-      rod.position.set(cx, 2.78, -1.92);
-      propsGroup.add(box, face, rod);
-    }
+    const clockXs = [-3, 14];
+    addInst(propsGroup, new THREE.BoxGeometry(1.36, 0.42, 0.1), ironMat, clockXs.map((x) => ({ x, y: 2.5, z: -1.92 })));
+    addInst(propsGroup, new THREE.PlaneGeometry(1.28, 0.36), countdownFaceMat, clockXs.map((x) => ({ x, y: 2.5, z: -1.865 })));
+    addInst(propsGroup, new THREE.CylinderGeometry(0.015, 0.015, 0.34, 6), ironMat, [
+      ...exitXs.flatMap((x) => [
+        { x: x - 0.42, y: 2.75, z: -1.96 },
+        { x: x + 0.42, y: 2.75, z: -1.96 },
+      ]),
+      ...clockXs.map((x) => ({ x, y: 2.78, z: -1.92 })),
+    ]);
 
-    // Platform commuter shadow silhouettes (eerie PS1 ambient commuter figures standing quietly)
+    // Platform commuter shadow silhouettes (3 InstancedMeshes instead of 16 meshes + lightweight markers)
     const shadowMat = new THREE.MeshBasicMaterial({ color: 0x0c0e0c });
     const silhouetteCoords = [
       { x: -14, z: -2.12, rotY: Math.PI / 2, coat: true },
@@ -896,27 +1012,45 @@ export class SubwayCarBuilder {
       { x: 3, z: -2.14, rotY: -Math.PI / 4, coat: true },
       { x: 12, z: -2.02, rotY: Math.PI, coat: false },
     ];
+    addInst(
+      g,
+      new THREE.BoxGeometry(0.36, 1.0, 0.22),
+      shadowMat,
+      silhouetteCoords.map((sc) => {
+        const bodyH = sc.coat ? 1.05 : 0.88;
+        return { x: sc.x, y: 0.005 + bodyH / 2 + 0.45, z: sc.z, ry: sc.rotY, sy: bodyH };
+      }),
+    );
+    addInst(
+      g,
+      new THREE.BoxGeometry(0.18, 0.22, 0.18),
+      shadowMat,
+      silhouetteCoords.map((sc) => {
+        const bodyH = sc.coat ? 1.05 : 0.88;
+        return { x: sc.x, y: 0.005 + bodyH + 0.62, z: sc.z, ry: sc.rotY };
+      }),
+    );
+    addInst(
+      g,
+      new THREE.BoxGeometry(0.12, 0.5, 0.14),
+      shadowMat,
+      silhouetteCoords.flatMap((sc) => {
+        const cos = Math.cos(sc.rotY);
+        const sin = Math.sin(sc.rotY);
+        return [-0.09, 0.09].map((dx) => ({
+          x: sc.x + dx * cos,
+          y: 0.255,
+          z: sc.z - dx * sin,
+          ry: sc.rotY,
+        }));
+      }),
+    );
     silhouetteCoords.forEach((sc) => {
-      const fig = new THREE.Group();
-      const bodyH = sc.coat ? 1.05 : 0.88;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, bodyH, 0.22), shadowMat);
-      body.position.set(0, bodyH / 2 + 0.45, 0);
-      fig.add(body);
-
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.18), shadowMat);
-      head.position.set(0, bodyH + 0.62, 0);
-      fig.add(head);
-
-      [-0.09, 0.09].forEach((dx) => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.5, 0.14), shadowMat);
-        leg.position.set(dx, 0.25, 0);
-        fig.add(leg);
-      });
-
-      fig.position.set(sc.x, 0.005, sc.z);
-      fig.rotation.y = sc.rotY;
-      fig.userData.platformSilhouette = true;
-      g.add(fig);
+      const marker = new THREE.Object3D();
+      marker.position.set(sc.x, 0.005, sc.z);
+      marker.rotation.y = sc.rotY;
+      marker.userData.platformSilhouette = true;
+      g.add(marker);
     });
 
     const stationObj: StationObject = {
@@ -1098,7 +1232,8 @@ export class SubwayCarBuilder {
   }
 
   /**
-   * Builds the inter-car gangways connecting Car A to Car B, and Car B to Car C
+   * Builds the inter-car gangways connecting Car A to Car B, and Car B to Car C.
+   * Uses InstancedMesh for accordion bellows pleats (28 -> 1 draw call) and safety chains (8 -> 2 draw calls).
    */
   private buildGangways() {
     const mTreadplate = new THREE.MeshLambertMaterial({
@@ -1108,52 +1243,59 @@ export class SubwayCarBuilder {
     const mBellows = new THREE.MeshLambertMaterial({ color: 0x161819 });
     const mChain = new THREE.MeshPhongMaterial({ color: 0x999a9c, shininess: 70, specular: 0x808280 });
 
-    // Gangway 1 (between Car A rear and Car B front). Shifted out with the longer Car B.
     const shift = SubwayCarBuilder.ADJACENT_SHIFT;
-    const plate1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.04, 1.02), mTreadplate);
-    plate1.position.set(-9.75 - shift, -0.02, 0);
-    const roof1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 1.08), mBellows);
-    roof1.position.set(-9.75 - shift, 2.22, 0);
-    this.gangwayGroup.add(plate1, roof1);
+    const plateGeo = new THREE.BoxGeometry(1.5, 0.04, 1.02);
+    const roofGeo = new THREE.BoxGeometry(1.5, 0.08, 1.08);
+    const gangwayCenters = [-9.75 - shift, 9.75 + shift];
 
-    // Accordion pleated bellows walls on left and right
-    [-0.54, 0.54].forEach((z) => {
-      for (let i = 0; i < 7; i++) {
-        const pleat = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.05), mBellows);
-        pleat.position.set(-10.35 - shift + i * 0.2, 1.1, z);
-        this.gangwayGroup.add(pleat);
+    for (const gx of gangwayCenters) {
+      const plate = new THREE.Mesh(plateGeo, mTreadplate);
+      plate.position.set(gx, -0.02, 0);
+      const roof = new THREE.Mesh(roofGeo, mBellows);
+      roof.position.set(gx, 2.22, 0);
+      this.gangwayGroup.add(plate, roof);
+    }
+
+    const dummy = this.instDummy;
+    const pleats = new THREE.InstancedMesh(new THREE.BoxGeometry(0.12, 2.2, 0.05), mBellows, 28);
+    let pIdx = 0;
+    const pleatStarts = [-10.35 - shift, 9.15 + shift];
+    for (const x0 of pleatStarts) {
+      for (const z of [-0.54, 0.54]) {
+        for (let i = 0; i < 7; i++) {
+          dummy.position.set(x0 + i * 0.2, 1.1, z);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          pleats.setMatrixAt(pIdx++, dummy.matrix);
+        }
       }
-      // Safety handrails/chains
-      const chainTop = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.48, 8), mChain);
-      chainTop.rotation.z = Math.PI / 2;
-      chainTop.position.set(-9.75 - shift, 1.0, z * 0.9);
-      const chainBot = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.48, 8), mChain);
-      chainBot.rotation.z = Math.PI / 2;
-      chainBot.position.set(-9.75 - shift, 0.55, z * 0.9);
-      this.gangwayGroup.add(chainTop, chainBot);
-    });
+    }
+    pleats.instanceMatrix.needsUpdate = true;
+    pleats.computeBoundingSphere();
+    this.gangwayGroup.add(pleats);
 
-    // Gangway 2 (between Car B rear and Car C front)
-    const plate2 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.04, 1.02), mTreadplate);
-    plate2.position.set(9.75 + shift, -0.02, 0);
-    const roof2 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.08, 1.08), mBellows);
-    roof2.position.set(9.75 + shift, 2.22, 0);
-    this.gangwayGroup.add(plate2, roof2);
-
-    [-0.54, 0.54].forEach((z) => {
-      for (let i = 0; i < 7; i++) {
-        const pleat = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.2, 0.05), mBellows);
-        pleat.position.set(9.15 + shift + i * 0.2, 1.1, z);
-        this.gangwayGroup.add(pleat);
+    const chainTop = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.015, 0.015, 1.48, 8), mChain, 4);
+    const chainBot = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.012, 0.012, 1.48, 8), mChain, 4);
+    let cIdx = 0;
+    for (const gx of gangwayCenters) {
+      for (const z of [-0.54, 0.54]) {
+        dummy.rotation.set(0, 0, Math.PI / 2);
+        dummy.scale.set(1, 1, 1);
+        dummy.position.set(gx, 1.0, z * 0.9);
+        dummy.updateMatrix();
+        chainTop.setMatrixAt(cIdx, dummy.matrix);
+        dummy.position.set(gx, 0.55, z * 0.9);
+        dummy.updateMatrix();
+        chainBot.setMatrixAt(cIdx, dummy.matrix);
+        cIdx++;
       }
-      const chainTop = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.48, 8), mChain);
-      chainTop.rotation.z = Math.PI / 2;
-      chainTop.position.set(9.75 + shift, 1.0, z * 0.9);
-      const chainBot = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.48, 8), mChain);
-      chainBot.rotation.z = Math.PI / 2;
-      chainBot.position.set(9.75 + shift, 0.55, z * 0.9);
-      this.gangwayGroup.add(chainTop, chainBot);
-    });
+    }
+    chainTop.instanceMatrix.needsUpdate = true;
+    chainBot.instanceMatrix.needsUpdate = true;
+    chainTop.computeBoundingSphere();
+    chainBot.computeBoundingSphere();
+    this.gangwayGroup.add(chainTop, chainBot);
   }
 
   public toggleFrontDoor() {
@@ -1177,6 +1319,20 @@ export class SubwayCarBuilder {
     }
   }
 
+  /**
+   * Occlusion-safe adjacent car culling: hides the far opposite car when the player is deep inside
+   * Car A or Car C and the opposite gangway door is closed. Both adjacent cars always stay visible
+   * while inside Car B so bulkhead door glass never shows an empty void.
+   */
+  public updateCarCulling(eyeX: number) {
+    const frontOpen = Math.abs(this.gangwayDoors.frontAngle) > 0.05 || Math.abs(this.gangwayDoors.frontTarget) > 0.05;
+    const rearOpen = Math.abs(this.gangwayDoors.rearAngle) > 0.05 || Math.abs(this.gangwayDoors.rearTarget) > 0.05;
+    const inDeepCarA = eyeX < -13.5;
+    const inDeepCarC = eyeX > 13.5;
+    this.carCGroup.visible = !(inDeepCarA && !rearOpen);
+    this.carAGroup.visible = !(inDeepCarC && !frontOpen);
+  }
+
   /** Repaint the in-car LED strip signs in Car B and adjacent Cars A and C together. */
   public setLedSign(text: string) {
     if (this.ledSignText === text) return;
@@ -1196,6 +1352,60 @@ export class SubwayCarBuilder {
     }
   }
 
+  /** Capture live scene geometry, instancing, triangle, and point-light metrics for diagnostics & tests. */
+  public getSceneStats() {
+    let meshCount = 0;
+    let instancedMeshCount = 0;
+    let totalInstances = 0;
+    let triangleCount = 0;
+    let visiblePointLights = 0;
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.PointLight) {
+        let vis = obj.visible;
+        obj.traverseAncestors((a) => {
+          if (!a.visible) vis = false;
+        });
+        if (vis) visiblePointLights++;
+        return;
+      }
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        meshCount++;
+        const isInst = (mesh as THREE.InstancedMesh).isInstancedMesh === true;
+        const mult = isInst ? (mesh as THREE.InstancedMesh).count : 1;
+        if (isInst) {
+          instancedMeshCount++;
+          totalInstances += mult;
+        }
+        const geo = mesh.geometry;
+        if (geo) {
+          geos.add(geo);
+          const tris = geo.index
+            ? geo.index.count / 3
+            : geo.attributes.position
+            ? geo.attributes.position.count / 3
+            : 0;
+          triangleCount += Math.round(tris) * mult;
+        }
+        if (Array.isArray(mesh.material)) mesh.material.forEach((m) => mats.add(m));
+        else if (mesh.material) mats.add(mesh.material);
+      }
+    });
+
+    return {
+      meshCount,
+      instancedMeshCount,
+      totalInstances,
+      triangleCount,
+      geometryCount: geos.size,
+      materialCount: mats.size,
+      visiblePointLights,
+    };
+  }
+
   /** Dispose all textures, geometries, and materials created by the subway scene builder. */
   public dispose() {
     this.leadCab?.dispose();
@@ -1205,7 +1415,14 @@ export class SubwayCarBuilder {
     this.hardwareHandles.forEach((h) => h.dispose());
     this.hardwareHandles = [];
     this.passingTrain?.dispose();
+    this.trestle?.dispose();
     this.adjacentAstraCars = [];
+    this.tunnelItems = [];
+    this.tunnelLightsInst = null;
+    this.tunnelPiersInst = null;
+    this.tunnelSigBodyInst = null;
+    this.tunnelSigAmberInst = null;
+    this.tunnelSigGreenInst = null;
 
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
@@ -1221,6 +1438,8 @@ export class SubwayCarBuilder {
     geos.forEach((g) => g.dispose());
     mats.forEach((m) => m.dispose());
     this.textureGen.dispose();
+    if (this.hemiLight) this.scene.remove(this.hemiLight);
+    if (this.ambLight) this.scene.remove(this.ambLight);
     this.scene.remove(this.worldGroup);
   }
 

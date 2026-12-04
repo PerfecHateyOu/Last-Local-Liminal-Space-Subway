@@ -334,6 +334,22 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
             <p className="text-3xs sm:text-2xs text-paper-dim mt-1">
               Catch a phenomenon once to document it.{unconfirmed > 0 && ` ${unconfirmed} witnessed but never caught.`}
             </p>
+            {psych && (
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-3xs text-paper-dim tabular-nums">
+                <span>
+                  New files: <strong className="text-paper-ink">{psych.ride.filter((e) => e.isNew).length}</strong>
+                </span>
+                <span>
+                  Confirmed: <strong className="text-g-deep">{psych.ride.filter((e) => e.confirmed).length}</strong>
+                </span>
+                <span>
+                  Prints: <strong className="text-paper-ink">{polaroidManager.photos.length}</strong>
+                </span>
+                <span>
+                  Tapes: <strong className="text-paper-ink">{evp.tapes.length}</strong>
+                </span>
+              </div>
+            )}
 
             {/* This ride */}
             <h4 className="mt-3 mb-1 font-extrabold text-2xs uppercase tracking-wide text-paper-dim">This ride</h4>

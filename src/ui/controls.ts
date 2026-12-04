@@ -1,3 +1,6 @@
+import { formatKeyCode, formatWalkKeys, type KeyBindings } from '../input/keyBindings';
+import { settings } from '../settings';
+
 /**
  * The game's controls, written once. The title's Controls block, the practice coach and the HUD's
  * key-hint strip all read from here, each showing only the current input method (keyboard and
@@ -35,8 +38,53 @@ export const CONTROLS = {
 
 export type ControlId = keyof typeof CONTROLS;
 
+function resolvedKey(id: ControlId, bindings: KeyBindings): { key?: string; keyboard: string } | null {
+  switch (id) {
+    case 'flag': {
+      const k = formatKeyCode(bindings.flag);
+      return { key: k, keyboard: `Hold ${k}` };
+    }
+    case 'camera': {
+      const k = formatKeyCode(bindings.camera);
+      return { key: k, keyboard: k };
+    }
+    case 'recorder': {
+      const k = formatKeyCode(bindings.evp);
+      return { key: k, keyboard: k };
+    }
+    case 'evidence': {
+      const k = formatKeyCode(bindings.evidence);
+      return { key: k.toUpperCase(), keyboard: k };
+    }
+    case 'board': {
+      const k = formatKeyCode(bindings.paBoard);
+      return { key: k, keyboard: k };
+    }
+    case 'walk': {
+      const k = formatWalkKeys(bindings);
+      return { key: k, keyboard: k };
+    }
+    case 'seat': {
+      const k = formatKeyCode(bindings.interact);
+      return { key: k, keyboard: `Look at an open seat and press ${k}` };
+    }
+    case 'mute': {
+      const k = formatKeyCode(bindings.mute);
+      return { key: k, keyboard: k };
+    }
+    default:
+      return null;
+  }
+}
+
 /** How to do `id` with this input ("Hold F" / "Hold the FLAG button"). */
-export const how = (id: ControlId, input: InputKind): string => CONTROLS[id][input];
+export const how = (id: ControlId, input: InputKind, bindings?: KeyBindings): string => {
+  if (input === 'keyboard') {
+    const dyn = resolvedKey(id, bindings ?? settings.get().keyBindings);
+    if (dyn) return dyn.keyboard;
+  }
+  return CONTROLS[id][input];
+};
 
 /** The title's Controls block, in reading order. */
 export const BRIEFING_CONTROLS: ControlId[] = ['look', 'flag', 'answer', 'steady', 'camera', 'evidence', 'board', 'walk', 'seat', 'pause', 'mute'];
@@ -46,8 +94,11 @@ export const BRIEFING_CONTROLS: ControlId[] = ['look', 'flag', 'answer', 'steady
 export const HINT_STRIP: ControlId[] = ['flag', 'camera', 'recorder', 'evidence', 'board', 'walk'];
 
 /** "[F] FLAG" style entries for the hint strip. */
-export const hintStrip = (hasRecorder: boolean) =>
-  HINT_STRIP.filter((id) => id !== 'recorder' || hasRecorder).map((id) => {
+export const hintStrip = (hasRecorder: boolean, bindings?: KeyBindings) => {
+  const kb = bindings ?? settings.get().keyBindings;
+  return HINT_STRIP.filter((id) => id !== 'recorder' || hasRecorder).map((id) => {
     const c: Binding = CONTROLS[id];
-    return { id, key: c.key ?? c.keyboard, label: (c.short ?? c.action).toUpperCase() };
+    const dyn = resolvedKey(id, kb);
+    return { id, key: dyn?.key ?? c.key ?? c.keyboard, label: (c.short ?? c.action).toUpperCase() };
   });
+};

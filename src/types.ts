@@ -195,6 +195,10 @@ export interface PolaroidPhoto {
   /** Ride segment the shot was taken in (-1 outside a ride), and its stop label ("7", "6b"). */
   segIdx: number;
   stop: string;
+  /** Optional station name recorded when the print was captured (backward compatible with legacy prints). */
+  stationName?: string;
+  /** Distinguishes Story Mode evidence prints from Free Play session prints (legacy prints default to 'story'). */
+  source?: 'story' | 'freeplay';
   /**
    * Prints develop after the ride, like a real Polaroid 600. Until then nothing about what the
    * shot caught is shown anywhere: a photo must never work as a real-time anomaly detector.
@@ -288,9 +292,10 @@ export interface PersonObject {
     nextAt: number;
     startT: number;
     untilT: number;
-    act: '' | 'nod' | 'page' | 'scroll' | 'radio';
+    act: '' | 'nod' | 'page' | 'scroll' | 'radio' | 'doze';
     prop: THREE.Object3D | null;
     propBase: number;
+    arrivalGlance?: number;
   };
   modelSource?: string;
   isImportedModel?: boolean;

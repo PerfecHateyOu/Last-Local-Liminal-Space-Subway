@@ -43,8 +43,8 @@ function installCanvasMock() {
 }
 
 describe('graphicsQuality setting and scene scaling', () => {
-  it('defaults to high and sanitizes invalid values safely', () => {
-    expect(DEFAULT_SETTINGS.graphicsQuality).toBe('high');
+  it('defaults to auto and sanitizes invalid values safely', () => {
+    expect(DEFAULT_SETTINGS.graphicsQuality).toBe('auto');
     const prev = settings.get().graphicsQuality;
     try {
       settings.set({ graphicsQuality: 'low' });
@@ -53,9 +53,12 @@ describe('graphicsQuality setting and scene scaling', () => {
       settings.set({ graphicsQuality: 'medium' });
       expect(settings.get().graphicsQuality).toBe('medium');
 
-      // Invalid values fall back to default ('high')
-      settings.set({ graphicsQuality: 'ultra' as any });
+      settings.set({ graphicsQuality: 'high' });
       expect(settings.get().graphicsQuality).toBe('high');
+
+      // Invalid values fall back to default ('auto')
+      settings.set({ graphicsQuality: 'ultra' as any });
+      expect(settings.get().graphicsQuality).toBe('auto');
     } finally {
       settings.set({ graphicsQuality: prev });
     }

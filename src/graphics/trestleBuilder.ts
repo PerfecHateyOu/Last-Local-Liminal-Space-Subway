@@ -19,6 +19,9 @@ const BENT_WRAP = 90;
 /** Beacons glow slower than 1 Hz (photosensitivity: nothing pulses fast). */
 const BEACON_HZ = 0.4;
 
+const _trestleDummy = new THREE.Object3D();
+const _hiddenScaleMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+
 export class TrestleBuilder {
   /** Fixed scenery: sky, skyline, water, beacons, rain. */
   public group = new THREE.Group();
@@ -27,8 +30,14 @@ export class TrestleBuilder {
   public steelGroup = new THREE.Group();
 
   private rainMats: THREE.MeshBasicMaterial[] = [];
+  private skyMat!: THREE.ShaderMaterial;
   private beaconMat: THREE.MeshBasicMaterial;
   private skyline!: THREE.Mesh;
+  private legInst!: THREE.InstancedMesh;
+  private braceInst!: THREE.InstancedMesh;
+  private beamInst!: THREE.InstancedMesh;
+  private postInst!: THREE.InstancedMesh;
+  private readonly bentCount = Math.floor(BENT_WRAP / BENT_SPACING);
 
   constructor(parent: THREE.Object3D) {
     this.group.visible = false;
@@ -74,11 +83,20 @@ export class TrestleBuilder {
           #include <colorspace_fragment>
         }`,
     });
+    this.skyMat = mat;
     // Inside the camera's 90 m far plane.
     const dome = new THREE.Mesh(new THREE.SphereGeometry(85, 32, 16), mat);
     dome.renderOrder = -2;
     dome.frustumCulled = false;
     this.group.add(dome);
+  }
+
+  /** Update elevated sky dome palette for Free Play lighting moods (restored to default dusk on reset). */
+  public setSkyTheme(violet: string, navy: string, haze: string) {
+    if (!this.skyMat) return;
+    this.skyMat.uniforms.uViolet.value.set(violet);
+    this.skyMat.uniforms.uNavy.value.set(navy);
+    this.skyMat.uniforms.uHaze.value.set(haze);
   }
 
   /** Tower silhouettes with lit window grids, drawn once. Returns tower tops for beacons. */
@@ -132,18 +150,26 @@ export class TrestleBuilder {
   }
 
   private placeBeacons() {
-    // One red light on top of each tall tower, in both repeats of the texture.
+    // One red light on top of each tall tower, in both repeats of the texture (1 InstancedMesh).
+    const towers = this.towers.slice(0, 8);
+    if (!towers.length) return;
     const geo = new THREE.SphereGeometry(0.28, 8, 6);
-    this.towers.slice(0, 8).forEach((t) => {
+    const inst = new THREE.InstancedMesh(geo, this.beaconMat, towers.length * 2);
+    let idx = 0;
+    for (const t of towers) {
       for (const rep of [0, 0.5]) {
-        // Cylinder UV u runs around the circumference; BackSide mirrors it, which doesn't matter here.
         const ang = (t.u / 2 + rep) * Math.PI * 2;
         const y = 1 + 11 - t.top * 22 + 0.4;
-        const b = new THREE.Mesh(geo, this.beaconMat);
-        b.position.set(Math.sin(ang) * 71, y, Math.cos(ang) * 71);
-        this.skyline.add(b);
+        _trestleDummy.position.set(Math.sin(ang) * 71, y, Math.cos(ang) * 71);
+        _trestleDummy.rotation.set(0, 0, 0);
+        _trestleDummy.scale.set(1, 1, 1);
+        _trestleDummy.updateMatrix();
+        inst.setMatrixAt(idx++, _trestleDummy.matrix);
       }
-    });
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    this.skyline.add(inst);
   }
 
   private buildWater() {
@@ -212,34 +238,79 @@ export class TrestleBuilder {
   private buildSteel() {
     const steel = new THREE.MeshLambertMaterial({ color: 0x2a2e33 });
     const rust = new THREE.MeshLambertMaterial({ color: 0x3a2a24 });
-    for (let i = 0; i < BENT_WRAP / BENT_SPACING; i++) {
-      const bent = new THREE.Group();
-      [-1, 1].forEach((s) => {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.35, 12, 0.35), steel);
-        leg.position.set(0, -6.6, s * 2.6);
-        const brace = new THREE.Mesh(new THREE.BoxGeometry(0.12, 7, 0.12), rust);
-        brace.position.set(0, -4.5, s * 2.6);
-        brace.rotation.x = s * 0.5;
-        bent.add(leg, brace);
-      });
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 5.6), steel);
-      beam.position.set(0, -0.75, 0);
-      // A railing post at window height on each side, the thing you see flick past.
-      [-1, 1].forEach((s) => {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.3, 0.08), steel);
-        post.position.set(0, 0.2, s * 2.45);
-        bent.add(post);
-      });
-      bent.add(beam);
-      this.steelGroup.add(bent);
-      this.steel.push({ m: bent, base: i * BENT_SPACING });
+    const count = this.bentCount;
+
+    const legGeo = new THREE.BoxGeometry(0.35, 12, 0.35);
+    const braceGeo = new THREE.BoxGeometry(0.12, 7, 0.12);
+    const beamGeo = new THREE.BoxGeometry(0.4, 0.5, 5.6);
+    const postGeo = new THREE.BoxGeometry(0.08, 1.3, 0.08);
+
+    this.legInst = new THREE.InstancedMesh(legGeo, steel, count * 2);
+    this.braceInst = new THREE.InstancedMesh(braceGeo, rust, count * 2);
+    this.beamInst = new THREE.InstancedMesh(beamGeo, steel, count);
+    this.postInst = new THREE.InstancedMesh(postGeo, steel, count * 2);
+    this.legInst.frustumCulled = false;
+    this.braceInst.frustumCulled = false;
+    this.beamInst.frustumCulled = false;
+    this.postInst.frustumCulled = false;
+    this.steelGroup.add(this.legInst, this.braceInst, this.beamInst, this.postInst);
+
+    for (let i = 0; i < count; i++) {
+      const proxy = new THREE.Object3D();
+      this.steel.push({ m: proxy, base: i * BENT_SPACING });
+      this.writeBentMatrices(i, i * BENT_SPACING - BENT_WRAP / 2, true);
     }
-    // Continuous guard rails along the open stretch (they don't need to scroll).
+    this.legInst.instanceMatrix.needsUpdate = true;
+    this.braceInst.instanceMatrix.needsUpdate = true;
+    this.beamInst.instanceMatrix.needsUpdate = true;
+    this.postInst.instanceMatrix.needsUpdate = true;
+
+    // Continuous guard rails along the open stretch (shared geometry).
+    const railGeo = new THREE.BoxGeometry(400, 0.07, 0.07);
     [-1, 1].forEach((s) => {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(400, 0.07, 0.07), steel);
+      const rail = new THREE.Mesh(railGeo, steel);
       rail.position.set(0, 0.85, s * 2.45);
       this.group.add(rail);
     });
+  }
+
+  private writeBentMatrices(i: number, x: number, visible: boolean) {
+    if (!visible) {
+      this.beamInst.setMatrixAt(i, _hiddenScaleMatrix);
+      this.legInst.setMatrixAt(i * 2, _hiddenScaleMatrix);
+      this.legInst.setMatrixAt(i * 2 + 1, _hiddenScaleMatrix);
+      this.braceInst.setMatrixAt(i * 2, _hiddenScaleMatrix);
+      this.braceInst.setMatrixAt(i * 2 + 1, _hiddenScaleMatrix);
+      this.postInst.setMatrixAt(i * 2, _hiddenScaleMatrix);
+      this.postInst.setMatrixAt(i * 2 + 1, _hiddenScaleMatrix);
+      return;
+    }
+
+    _trestleDummy.scale.set(1, 1, 1);
+    _trestleDummy.rotation.set(0, 0, 0);
+    _trestleDummy.position.set(x, -0.75, 0);
+    _trestleDummy.updateMatrix();
+    this.beamInst.setMatrixAt(i, _trestleDummy.matrix);
+
+    for (let si = 0; si < 2; si++) {
+      const s = si === 0 ? -1 : 1;
+      const idx = i * 2 + si;
+
+      _trestleDummy.rotation.set(0, 0, 0);
+      _trestleDummy.position.set(x, -6.6, s * 2.6);
+      _trestleDummy.updateMatrix();
+      this.legInst.setMatrixAt(idx, _trestleDummy.matrix);
+
+      _trestleDummy.rotation.set(s * 0.5, 0, 0);
+      _trestleDummy.position.set(x, -4.5, s * 2.6);
+      _trestleDummy.updateMatrix();
+      this.braceInst.setMatrixAt(idx, _trestleDummy.matrix);
+
+      _trestleDummy.rotation.set(0, 0, 0);
+      _trestleDummy.position.set(x, 0.2, s * 2.45);
+      _trestleDummy.updateMatrix();
+      this.postInst.setMatrixAt(idx, _trestleDummy.matrix);
+    }
   }
 
   /**
@@ -251,21 +322,32 @@ export class TrestleBuilder {
     this.group.visible = show;
     this.steelGroup.visible = show;
     if (!show) return;
-    this.steel.forEach((it) => {
+    for (let i = 0; i < this.steel.length; i++) {
+      const it = this.steel[i];
       const x = FORWARD_X * ((((it.base - pos) % BENT_WRAP) + BENT_WRAP) % BENT_WRAP - BENT_WRAP / 2);
+      const vis = outside(x);
       it.m.position.x = x;
-      it.m.visible = outside(x);
-    });
+      it.m.visible = vis;
+      this.writeBentMatrices(i, x, vis);
+    }
+    this.legInst.instanceMatrix.needsUpdate = true;
+    this.braceInst.instanceMatrix.needsUpdate = true;
+    this.beamInst.instanceMatrix.needsUpdate = true;
+    this.postInst.instanceMatrix.needsUpdate = true;
+
     // Far skyline: a hint of parallax as the train moves (drifting back, toward Car C, on the
     // side your seat faces).
     this.skyline.rotation.y = FORWARD_X * pos * 0.0006;
-    this.rainMats.forEach((m) => (m.opacity = 0.6 * rainLevel));
+    for (let i = 0; i < this.rainMats.length; i++) {
+      this.rainMats[i].opacity = 0.6 * rainLevel;
+    }
     if (!reduced) {
       // Rain runs down and is pushed back by the train's speed.
-      this.rainMats.forEach((m) => {
-        m.map!.offset.y += dt * 0.9;
-        m.map!.offset.x += dt * speed * 0.02;
-      });
+      for (let i = 0; i < this.rainMats.length; i++) {
+        const map = this.rainMats[i].map!;
+        map.offset.y += dt * 0.9;
+        map.offset.x += dt * speed * 0.02;
+      }
       this.beaconMat.opacity = 0.55 + 0.4 * Math.sin(GT * Math.PI * 2 * BEACON_HZ);
     } else {
       this.beaconMat.opacity = 0.9; // steady
@@ -275,5 +357,32 @@ export class TrestleBuilder {
   public reset() {
     this.group.visible = false;
     this.steelGroup.visible = false;
+    this.setSkyTheme('#1c162b', '#0c1022', '#ff9944');
+  }
+
+  public dispose() {
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+    const texs = new Set<THREE.Texture>();
+    const collect = (root: THREE.Object3D) => {
+      root.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.geometry) geos.add(m.geometry);
+        if (Array.isArray(m.material)) {
+          m.material.forEach((mat) => mats.add(mat));
+        } else if (m.material) {
+          mats.add(m.material);
+        }
+      });
+    };
+    collect(this.group);
+    collect(this.steelGroup);
+    mats.forEach((mat) => {
+      const bm = mat as THREE.MeshBasicMaterial;
+      if (bm.map) texs.add(bm.map);
+      mat.dispose();
+    });
+    texs.forEach((t) => t.dispose());
+    geos.forEach((g) => g.dispose());
   }
 }

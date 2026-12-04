@@ -12,6 +12,7 @@ import { practice } from './game/practice';
 import { pointerLock } from './input/pointerLock';
 import { syncPaSeen } from './ui/paBoardModel';
 import { KeyLook, limitYaw } from './input/keyLook';
+import { matchesAction } from './input/keyBindings';
 import { evp } from './game/evpManager';
 import { passengerBehavior } from './game/passengerBehavior';
 import { enterFullscreen, isFullscreen, leftFullscreenOnRequest, onFullscreenChange } from './ui/fullscreen';
@@ -19,6 +20,8 @@ import { resolveEnding, ENDINGS } from './game/endings';
 import { shakeCoverScale, SHAKE_BLEED_PX } from './graphics/shakeCover';
 import { haptics } from './game/haptics';
 import { GlitchPass } from './graphics/glitchPass';
+import { AdaptiveGraphicsGovernor, detectSoftwareWebGL } from './graphics/adaptiveGraphics';
+import { ensureSaveCompatibility } from './game/saveManager';
 import { modelLoader } from './graphics/modelLoader';
 import { HUD } from './components/HUD';
 import { StartScreen } from './components/StartScreen';
@@ -80,6 +83,7 @@ function hudNeedsLiveRefresh(G: GameEngine, paBoardOpen = false): boolean {
     !!G.restraint ||
     G.debug ||
     G.GT < G.hintUntil ||
+    G.GT < G.visualCueUntil ||
     G.GT - G.notedT < 0.7 ||
     !G.shutterReady || // the shutter button shows EJECTING until the print is out
     paBoardOpen // the board's ride clock and suspicion meter move while it is open
@@ -93,6 +97,7 @@ export default function App() {
   const [, setTick] = useState(0);
   const [phase, setPhase] = useState<'menu' | 'intro' | 'ride' | 'stop' | 'haven' | 'trial' | 'end'>('menu');
   const [paused, setPaused] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [runsHistory, setRunsHistory] = useState<RunHistoryRecord[]>([]);
   // Settings panel (over the start screen or the pause menu). The ref lets the key handler see it.
@@ -248,18 +253,20 @@ export default function App() {
 
   // Initialize Three.js scene & Game Engine
   useEffect(() => {
+    ensureSaveCompatibility();
     if (!containerRef.current) return;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    const targetPixelRatio = (quality: 'low' | 'medium' | 'high') => {
-      const dpr = window.devicePixelRatio || 1;
-      if (quality === 'low') return Math.min(dpr, 1);
-      if (quality === 'medium') return Math.min(dpr, 1.5);
-      return Math.min(dpr, isTouch ? 1.75 : 2);
-    };
     let lastQuality = settings.get().graphicsQuality;
-    let pixelRatio = targetPixelRatio(lastQuality);
-    renderer.setPixelRatio(pixelRatio);
+    const isSoftwareGl = detectSoftwareWebGL(renderer);
+    const governor = new AdaptiveGraphicsGovernor({
+      mode: lastQuality,
+      isTouch,
+      devicePixelRatio: window.devicePixelRatio || 1,
+      isSoftwareGl,
+    });
+    const initialGraphics = governor.getState();
+    renderer.setPixelRatio(initialGraphics.pixelRatio);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -297,22 +304,45 @@ export default function App() {
 
     // Create Engine instance
     const engine = new GameEngine(scene, camera, renderer, isTouch);
-    engine.carBuilder.applyGraphicsQuality(lastQuality);
+    engine.carBuilder.applyGraphicsQuality(initialGraphics.propDetail);
     const glitchPass = new GlitchPass(renderer);
     // Registered after fit, so the renderer has its new size when the glitch target follows it.
     const fitGlitch = () => glitchPass.syncSize();
     window.addEventListener('resize', fitGlitch);
+    const applyGraphicsState = (state: { pixelRatio: number; propDetail: 'low' | 'medium' | 'high' }) => {
+      renderer.setPixelRatio(state.pixelRatio);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      glitchPass.syncSize();
+      engine.carBuilder.applyGraphicsQuality(state.propDetail);
+    };
     const unsubscribeQuality = settings.subscribe(() => {
       const nextQuality = settings.get().graphicsQuality;
       if (nextQuality === lastQuality) return;
       lastQuality = nextQuality;
-      pixelRatio = targetPixelRatio(nextQuality);
-      renderer.setPixelRatio(pixelRatio);
-      renderer.setSize(window.innerWidth, window.innerHeight);
-      glitchPass.syncSize();
-      engine.carBuilder.applyGraphicsQuality(nextQuality);
+      applyGraphicsState(governor.setMode(nextQuality));
     });
     engineRef.current = engine;
+
+    // WebGL context loss / restoration hardening: pause cleanly and avoid black-screen crashes
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+      if (engine.phase !== 'menu' && engine.phase !== 'end' && !engine.paused) {
+        engine.paused = true;
+        setPaused(true);
+      }
+      audioEngine.suspend();
+      triggerUpdate();
+    };
+    const handleContextRestored = () => {
+      setContextLost(false);
+      fit();
+      applyGraphicsState(governor.getState());
+      glitchPass.syncSize();
+      triggerUpdate();
+    };
+    canvas.addEventListener('webglcontextlost', handleContextLost, false);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
 
     // Test builds only (vite build --mode test): expose internals to the Playwright suite.
     // MODE is replaced at build time, so production bundles don't contain this.
@@ -351,10 +381,8 @@ export default function App() {
       triggerUpdate();
     };
 
-    // Frame-time resolution governor
+    // Target-relative adaptive graphics governor loop state
     let lastTime = performance.now();
-    let perfAcc = 0;
-    let perfN = 0;
     let hudAcc = 0;
     let hudWasLive = false;
 
@@ -366,21 +394,14 @@ export default function App() {
       const dt = Math.min(0.05, deltaMs / 1000);
       lastTime = currentTime;
 
-      // Performance governor
-      if (!document.hidden && deltaMs <= 250 && engine.phase !== 'menu' && !engine.paused) {
-        perfAcc += deltaMs;
-        perfN++;
-        if (perfN >= 90) {
-          const avgMs = perfAcc / perfN;
-          perfAcc = 0;
-          perfN = 0;
-          if (avgMs > 25 && pixelRatio > 1) {
-            pixelRatio = Math.max(1, pixelRatio - 0.25);
-            renderer.setPixelRatio(pixelRatio);
-            renderer.setSize(window.innerWidth, window.innerHeight);
-            glitchPass.syncSize();
-          }
-        }
+      // Adaptive graphics governor (resolution-first step-down & target-relative recovery; manual modes stay locked)
+      const nextGraphics = governor.recordFrame(
+        deltaMs,
+        document.hidden,
+        engine.phase !== 'menu' && !engine.paused
+      );
+      if (nextGraphics) {
+        applyGraphicsState(nextGraphics);
       }
 
       if (!engine.paused) {
@@ -445,6 +466,8 @@ export default function App() {
     return () => {
       cancelAnimationFrame(animId);
       unsubscribeQuality();
+      canvas.removeEventListener('webglcontextlost', handleContextLost, false);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
       window.removeEventListener('resize', fit);
       window.removeEventListener('resize', fitGlitch);
       window.removeEventListener('dragover', handleDragOver);
@@ -643,37 +666,40 @@ export default function App() {
       const G = engineRef.current;
       if (!G) return;
 
-      // With Settings open, P closes it (and leaves the game paused). Esc is handled by the
-      // panel itself (see ui/escape.ts), so a confirmation inside it closes first.
+      const kb = settings.get().keyBindings;
+
+      // With Settings open, P closes it (and leaves the game paused) unless the user is actively
+      // capturing a new key binding. Esc is handled by the panel itself (see ui/escape.ts).
       if (settingsOpenRef.current) {
+        if (typeof document !== 'undefined' && document.querySelector('[data-rebinding="true"]')) return;
         if (e.code === 'KeyP') {
           e.preventDefault();
           setSettingsOpen(false);
         }
-        if (e.code !== 'KeyM') return;
+        if (!matchesAction(e.code, 'mute', kb)) return;
       }
       // The route selector can open mid-ride; while it's up, keys belong to it (Tab moves
-      // focus, Enter/Space pick a line, Esc closes it via ui/escape.ts). L closes it again,
-      // and M still mutes.
+      // focus, Enter/Space pick a line, Esc closes it via ui/escape.ts). Routes key closes it again,
+      // and Mute still mutes.
       if (routeSelectorOpenRef.current) {
-        if (e.code === 'KeyL' && !e.repeat) {
+        if (matchesAction(e.code, 'routes', kb) && !e.repeat) {
           e.preventDefault();
           setRouteSelectorOpen(false);
         }
-        if (e.code !== 'KeyM') return;
+        if (!matchesAction(e.code, 'mute', kb)) return;
       }
 
       // The evidence log can be open mid-ride too; while it is, ride shortcuts (camera, recorder,
-      // route lines, answers, walking) don't fire behind it. Tab closes it, Esc is its own (via
-      // ui/escape.ts), and M still mutes.
+      // route lines, answers, walking) don't fire behind it. Evidence key closes it, Esc is its own (via
+      // ui/escape.ts), and Mute still mutes.
       if (polaroidManager.isAlbumOpen && G.phase !== 'menu' && G.phase !== 'end') {
-        if (e.code === 'Tab') {
+        if (matchesAction(e.code, 'evidence', kb)) {
           e.preventDefault();
           polaroidManager.toggleAlbum();
           triggerUpdate();
           return;
         }
-        if (e.code !== 'KeyM' && e.code !== 'KeyP') return;
+        if (!matchesAction(e.code, 'mute', kb) && e.code !== 'KeyP') return;
       }
 
       if (!G.paused && G.cutscene?.interactive) {
@@ -707,7 +733,7 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'KeyM' && !e.repeat) {
+      if (matchesAction(e.code, 'mute', kb) && !e.repeat) {
         const muted = audioEngine.toggleMute();
         setIsMuted(muted);
         triggerUpdate();
@@ -735,8 +761,8 @@ export default function App() {
         return;
       }
 
-      // EVP recorder: R raises/lowers; while up, [ ] tune and Space records.
-      if (e.code === 'KeyR' && !e.repeat) {
+      // EVP recorder: R (or remapped) raises/lowers; while up, [ ] tune and Space records.
+      if (matchesAction(e.code, 'evp', kb) && !e.repeat) {
         e.preventDefault();
         G.toggleRecorder();
         triggerUpdate();
@@ -756,16 +782,15 @@ export default function App() {
         }
       }
 
-      // Route lines [L]
-      if (e.code === 'KeyL' && !e.repeat) {
+      // Route lines
+      if (matchesAction(e.code, 'routes', kb) && !e.repeat) {
         e.preventDefault();
         openRouteSelector();
         return;
       }
 
-      // PA board [B]. Tab stays the Evidence log. Ignored while typing, and it won't open
-      // underneath the camera (it can still close if it was already open).
-      if (e.code === 'KeyB' && !e.repeat) {
+      // PA board. Ignored while typing, and won't open underneath the camera.
+      if (matchesAction(e.code, 'paBoard', kb) && !e.repeat) {
         const target = e.target as HTMLElement | null;
         const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
         if (typing) return;
@@ -775,8 +800,8 @@ export default function App() {
         return;
       }
 
-      // Free Play HUD / dock visibility toggle [H]
-      if (e.code === 'KeyH' && !e.repeat && G.freePlay) {
+      // Free Play HUD / dock visibility toggle
+      if (matchesAction(e.code, 'freePlayHud', kb) && !e.repeat && G.freePlay) {
         const target = e.target as HTMLElement | null;
         const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
         if (!typing && !polaroidManager.isViewfinderOpen) {
@@ -787,16 +812,16 @@ export default function App() {
         }
       }
 
-      // Polaroid Album [TAB] toggle
-      if (e.code === 'Tab') {
+      // Polaroid Album toggle
+      if (matchesAction(e.code, 'evidence', kb)) {
         e.preventDefault();
         polaroidManager.toggleAlbum();
         triggerUpdate();
         return;
       }
 
-      // Polaroid Viewfinder [C] toggle (hands busy: raising the camera lowers the recorder)
-      if (e.code === 'KeyC') {
+      // Polaroid Viewfinder toggle (hands busy: raising the camera lowers the recorder)
+      if (matchesAction(e.code, 'camera', kb)) {
         e.preventDefault();
         if (!e.repeat) G.toggleCamera();
         triggerUpdate();
@@ -804,7 +829,7 @@ export default function App() {
       }
 
       // Interact with the seat or a gangway door.
-      if (e.code === 'KeyE') {
+      if (matchesAction(e.code, 'interact', kb)) {
         e.preventDefault();
         if (e.repeat) return;
         if (G.interactSeat() || G.interactGangwayDoor()) {
@@ -832,10 +857,17 @@ export default function App() {
         return;
       }
 
-      // Player Movement (WASD) across connected subway cars
+      // Player Movement (remappable WASD) across connected subway cars
       if (!G.choice && !G.restraint) {
-        const moveKey =
-          e.code === 'KeyW' ? 'w' : e.code === 'KeyA' ? 'a' : e.code === 'KeyS' ? 's' : e.code === 'KeyD' ? 'd' : null;
+        const moveKey = matchesAction(e.code, 'forward', kb)
+          ? 'w'
+          : matchesAction(e.code, 'left', kb)
+          ? 'a'
+          : matchesAction(e.code, 'backward', kb)
+          ? 's'
+          : matchesAction(e.code, 'right', kb)
+          ? 'd'
+          : null;
         if (moveKey) {
           // Pause and blur forget the hold. The browser's auto-repeat is still that hold.
           if (!(e.repeat && forgottenMoveRef.current.has(e.code))) {
@@ -856,7 +888,7 @@ export default function App() {
       }
 
       // Flagging / Restraint holding
-      if ((e.code === 'KeyF' || e.code === 'Space') && !e.repeat && !G.freePlay) {
+      if ((matchesAction(e.code, 'flag', kb) || e.code === 'Space') && !e.repeat && !G.freePlay) {
         if (e.code === 'Space' && !G.restraint) return;
         e.preventDefault();
         G.flagHeld = true;
@@ -876,23 +908,25 @@ export default function App() {
     const handleKeyUp = (e: KeyboardEvent) => {
       const G = engineRef.current;
       if (!G) return;
+      const kb = settings.get().keyBindings;
       forgottenMoveRef.current.delete(e.code);
       keyLookRef.current.release(e.code);
 
-      // WASD key release
-      if (e.code === 'KeyW') keysDownRef.current.w = false;
-      if (e.code === 'KeyS') keysDownRef.current.s = false;
-      if (e.code === 'KeyA') keysDownRef.current.a = false;
-      if (e.code === 'KeyD') keysDownRef.current.d = false;
+      // Movement key release
+      let moveChanged = false;
+      if (matchesAction(e.code, 'forward', kb)) { keysDownRef.current.w = false; moveChanged = true; }
+      if (matchesAction(e.code, 'backward', kb)) { keysDownRef.current.s = false; moveChanged = true; }
+      if (matchesAction(e.code, 'left', kb)) { keysDownRef.current.a = false; moveChanged = true; }
+      if (matchesAction(e.code, 'right', kb)) { keysDownRef.current.d = false; moveChanged = true; }
 
-      if (['KeyW', 'KeyS', 'KeyA', 'KeyD'].includes(e.code)) {
+      if (moveChanged) {
         const fwd = (keysDownRef.current.w ? 1 : 0) - (keysDownRef.current.s ? 1 : 0);
         const right = (keysDownRef.current.d ? 1 : 0) - (keysDownRef.current.a ? 1 : 0);
         G.setMoveInput(fwd, right);
       }
 
       if (e.code === 'Space' && evp.recording) evp.setRecording(false);
-      if (e.code === 'KeyF' || e.code === 'Space') {
+      if (matchesAction(e.code, 'flag', kb) || e.code === 'Space') {
         G.flagHeld = false;
         triggerUpdate();
       }
@@ -1273,6 +1307,29 @@ export default function App() {
           // The ride is already saved; a fresh page is the cleanest way back to the title.
           onTitle={() => window.location.reload()}
         />
+      )}
+
+      {/* WebGL Context Lost Recovery Banner */}
+      {contextLost && (
+        <div
+          data-testid="webgl-context-lost"
+          role="alert"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#090b0a]/95 p-4 text-cream"
+        >
+          <div className="w-full max-w-md rounded-xl border border-warn/50 bg-[#121614] p-6 text-center shadow-2xl">
+            <h2 className="text-lg font-extrabold tracking-tight text-warn-hi">Graphics context interrupted</h2>
+            <p className="mt-2 text-sm text-dim leading-relaxed">
+              Your browser temporarily paused 3D rendering (often after waking from sleep or switching GPUs). The ride is paused while the train reconnects.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 px-5 py-2.5 rounded-lg bg-g-line text-g-line-ink font-extrabold text-sm hover:bg-g-line-hi transition-colors"
+            >
+              Reload train
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

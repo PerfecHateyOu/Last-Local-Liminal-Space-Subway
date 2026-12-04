@@ -7,6 +7,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import { FastForward } from 'lucide-react';
 import { CutscenePlayer } from '../game/cutscenes';
 import { useFocusTrap } from '../ui/focus';
+import { useSettings } from '../settings';
 
 interface CutsceneOverlayProps {
   cutscene: CutscenePlayer;
@@ -20,6 +21,7 @@ function DialoguePanel({ cutscene, isTouch, onSkip, onAdvance, onChoose }: Cutsc
   const panelRef = useRef<HTMLElement>(null);
   const lineRef = useRef<HTMLDivElement>(null);
   const continueRef = useRef<HTMLButtonElement>(null);
+  const { subtitleSize } = useSettings();
   useFocusTrap(panelRef);
   const dialogue = cutscene.dialogue;
   useLayoutEffect(() => {
@@ -48,7 +50,10 @@ function DialoguePanel({ cutscene, isTouch, onSkip, onAdvance, onChoose }: Cutsc
           <p data-testid="cutscene-speaker" className="text-sm font-bold text-g-line">
             {dialogue.speaker}
           </p>
-          <p data-testid="cutscene-line" className="mt-1 text-base leading-relaxed sm:text-lg">
+          <p
+            data-testid="cutscene-line"
+            className={`mt-1 leading-relaxed ${subtitleSize === 'large' ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'}`}
+          >
             {dialogue.line}
           </p>
         </div>

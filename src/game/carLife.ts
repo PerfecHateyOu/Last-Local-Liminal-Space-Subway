@@ -21,6 +21,7 @@ import type * as THREE from 'three';
 import type { PersonObject } from '../types';
 import { seededRandom } from '../graphics/characterBuilder';
 import { FORWARD_X } from '../constants';
+import { deriveSeededStream, type SeededRng } from './seededRng';
 
 type Life = NonNullable<PersonObject['life']>;
 
@@ -32,6 +33,8 @@ export interface CarLifeContext {
   topSpeed: number;
   /** Screen effects Reduced: no rhythmic sway (the lean with braking stays; it's slow). */
   reduced: boolean;
+  /** True while the train is braking into a station platform (-Z doors). */
+  approachingStation?: boolean;
   /** Figures that never get habits (the parents, the woman on your bench). */
   noHabits: ReadonlySet<PersonObject>;
   /** Figures that stay perfectly still (the silent extra passenger). */
@@ -44,18 +47,42 @@ const SEATED = 0.35;
 /** Breathing: rise and fall of the figure (fraction of its height) and breaths per second. */
 const BREATH_AMP = 0.004;
 const BREATH_HZ = 0.24;
+/** Maximum subtle door-glance yaw (radians) while braking into a station. */
+const ARRIVAL_GLANCE_MAX_RAD = 0.22;
 
-const HABIT: Record<string, Life['act']> = { hoodie: 'nod', puffer: 'nod', texter: 'scroll', office: 'page', mta: 'radio' };
-
-const rand = (a: number, b: number) => a + Math.random() * (b - a);
+const HABIT: Record<string, Life['act']> = {
+  hoodie: 'nod',
+  puffer: 'nod',
+  texter: 'scroll',
+  office: 'page',
+  mta: 'radio',
+};
 
 export class CarLife {
   private lastSpeed = 0;
   private accel = 0;
+  private rng: SeededRng = deriveSeededStream(0x51a7001, 'passengers');
 
   /** Smoothed train acceleration (m/s²), for tests and the debug overlay. */
   public get acceleration() {
     return this.accel;
+  }
+
+  /** Reseed the independent passenger animation stream without touching any other subsystem's RNG. */
+  public setSeed(baseSeed: number) {
+    this.rng = deriveSeededStream(baseSeed, 'passengers');
+  }
+
+  private rand(a: number, b: number): number {
+    return this.rng.range(a, b);
+  }
+
+  private habitFor(p: PersonObject): Life['act'] {
+    const mapped = HABIT[p.archetype || ''];
+    if (mapped) return mapped;
+    // Seated commuters without a prop habit (except overcoat, who intentionally stays still) can gently doze late at night
+    if (!p.standing && p.archetype !== 'overcoat') return 'doze';
+    return '';
   }
 
   private lifeOf(p: PersonObject, gt: number): Life {
@@ -65,19 +92,20 @@ export class CarLife {
         if (o.userData.habit) tagged.push(o);
       });
       const prop = tagged[0] ?? null;
-      const act = HABIT[p.archetype || ''] || '';
+      const act = this.habitFor(p);
       p.life = {
         lean: 0,
         leanVel: 0,
         phase: seededRandom(p.tid)() * Math.PI * 2, // the same rhythm for this passenger every ride
         headX: 0,
         headY: 0,
-        nextAt: gt + rand(1, 8),
+        nextAt: gt + this.rand(1, 8),
         startT: 0,
         untilT: 0,
         act: '',
         prop,
         propBase: prop ? (act === 'page' ? prop.rotation.y : prop.rotation.x) : 0,
+        arrivalGlance: 0,
       };
     }
     return p.life;
@@ -95,7 +123,8 @@ export class CarLife {
   }
 
   /** A new ride: everyone upright, props where they started, habits start fresh. */
-  public reset(people: PersonObject[], gt: number) {
+  public reset(people: PersonObject[], gt: number, baseSeed?: number) {
+    if (baseSeed !== undefined) this.setSeed(baseSeed);
     this.stripHeads(people);
     this.lastSpeed = 0;
     this.accel = 0;
@@ -104,6 +133,7 @@ export class CarLife {
       this.endHabit(p, p.life, gt);
       p.life.lean = 0;
       p.life.leanVel = 0;
+      p.life.arrivalGlance = 0;
       p.g.rotation.x = 0;
       p.g.rotation.z = 0;
       p.g.scale.y = 1;
@@ -116,7 +146,7 @@ export class CarLife {
     this.lastSpeed = c.speed;
     // Speed is set per frame from the ride curve; smooth so a jump between stretches can't kick.
     this.accel += (Math.max(-6, Math.min(6, raw)) - this.accel) * Math.min(1, dt * 4);
-    const sf = Math.max(0, Math.min(1, c.speed / c.topSpeed));
+    const sf = Math.max(0, Math.min(1, c.speed / Math.max(0.01, c.topSpeed)));
 
     for (const p of people) {
       if (!p.g.visible) continue;
@@ -125,6 +155,7 @@ export class CarLife {
         p.g.rotation.x = 0;
         p.g.rotation.z = 0;
         p.g.scale.y = 1;
+        life.arrivalGlance = 0;
         continue;
       }
       p.g.scale.y = c.reduced ? 1 : 1 + BREATH_AMP * Math.sin(c.gt * BREATH_HZ * Math.PI * 2 + life.phase);
@@ -134,10 +165,15 @@ export class CarLife {
       const target = Math.max(-LEAN_MAX, Math.min(LEAN_MAX, LEAN_PER_ACCEL * this.accel)) * k;
       life.leanVel += ((target - life.lean) * 30 - life.leanVel * 7) * dt;
       life.lean += life.leanVel * dt;
-      // Side-to-side rock at speed (track joints and curves).
+      // Side-to-side rock at speed (track joints and curves) + subtle seated posture shift.
+      const postureShift =
+        !p.standing && !c.reduced && !c.noHabits.has(p)
+          ? 0.012 * Math.sin(c.gt * 0.19 + life.phase * 1.3) * Math.sin(c.gt * 0.07 + life.phase)
+          : 0;
       const sway = c.reduced
         ? 0
-        : (p.standing ? 0.007 : 0.0025) * sf * (Math.sin(c.gt * 1.25 + life.phase) + 0.35 * Math.sin(c.gt * 2.9 + life.phase * 1.7));
+        : (p.standing ? 0.007 : 0.0025) * sf * (Math.sin(c.gt * 1.25 + life.phase) + 0.35 * Math.sin(c.gt * 2.9 + life.phase * 1.7)) +
+          postureShift;
       // World lean about Z (back toward Car C, -FORWARD_X, when accelerating; life.lean > 0 is
       // back) and sway about X, in the figure's own yaw frame. YXZ keeps rotation.y the plain
       // facing that aimLocal reads.
@@ -147,33 +183,74 @@ export class CarLife {
       p.g.rotation.x = -lz * Math.sin(ry) + sway * Math.cos(ry);
       p.g.rotation.z = lz * Math.cos(ry) + sway * Math.sin(ry);
 
-      // Habits.
-      const act = HABIT[p.archetype || ''] || '';
+      // Habits & station-braking door glances.
+      const act = this.habitFor(p);
       const busy = c.noHabits.has(p) || p.gazeLocked || p.stare || p.twist || p.force || p.mode === 'player';
+
+      // Subtle glance toward platform doors (-Z) as the train brakes into a stop.
+      let targetGlance = 0;
+      if (c.approachingStation && !busy) {
+        // World vector (0, -1) in XZ corresponds to yaw Math.PI; compute signed offset from passenger's facing ry
+        const deltaToPlatform = Math.atan2(Math.sin(Math.PI - ry), Math.cos(Math.PI - ry));
+        // Only glance if platform isn't directly behind their neck
+        if (Math.abs(deltaToPlatform) < Math.PI * 0.85) {
+          targetGlance = Math.max(-ARRIVAL_GLANCE_MAX_RAD, Math.min(ARRIVAL_GLANCE_MAX_RAD, deltaToPlatform * 0.32));
+        }
+      }
+      life.arrivalGlance = (life.arrivalGlance ?? 0) + (targetGlance - (life.arrivalGlance ?? 0)) * Math.min(1, dt * 3.2);
+
       if (!act || busy) {
         if (life.act) this.endHabit(p, life, c.gt);
+        if (Math.abs(life.arrivalGlance) > 0.002 && !busy) {
+          p.head.rotation.y += life.arrivalGlance;
+          life.headY = life.arrivalGlance;
+        }
         continue;
       }
       if (!life.act && c.gt >= life.nextAt) this.startHabit(life, act, c.gt);
-      if (life.act) this.stepHabit(p, life, c.gt);
+      if (life.act) {
+        this.stepHabit(p, life, c.gt);
+      } else if (Math.abs(life.arrivalGlance) > 0.002) {
+        p.head.rotation.y += life.arrivalGlance;
+        life.headY = life.arrivalGlance;
+      }
     }
   }
 
   private startHabit(life: Life, act: Life['act'], gt: number) {
     life.act = act;
-    life.untilT = gt + (act === 'nod' ? rand(6, 10) : act === 'scroll' ? 0.35 : act === 'page' ? 0.9 : 1.8);
+    life.untilT =
+      gt +
+      (act === 'nod'
+        ? this.rand(6, 10)
+        : act === 'scroll'
+        ? 0.35
+        : act === 'page'
+        ? 0.9
+        : act === 'doze'
+        ? this.rand(4.2, 6.2)
+        : 1.8);
     life.startT = gt;
   }
 
   private endHabit(p: PersonObject, life: Life, gt: number) {
-    const act = life.act || HABIT[p.archetype || ''] || '';
+    const act = life.act || this.habitFor(p);
     if (life.prop) {
       if (act === 'page') life.prop.rotation.y = life.propBase;
       else life.prop.rotation.x = life.propBase;
     }
     life.act = '';
     life.nextAt =
-      gt + (act === 'nod' ? rand(5, 9) : act === 'scroll' ? rand(1.2, 3) : act === 'page' ? rand(8, 15) : rand(14, 24));
+      gt +
+      (act === 'nod'
+        ? this.rand(5, 9)
+        : act === 'scroll'
+        ? this.rand(1.2, 3)
+        : act === 'page'
+        ? this.rand(8, 15)
+        : act === 'doze'
+        ? this.rand(11, 20)
+        : this.rand(14, 24));
   }
 
   private stepHabit(p: PersonObject, life: Life, gt: number) {
@@ -186,7 +263,7 @@ export class CarLife {
     }
     const bump = Math.sin(Math.PI * u); // 0 → 1 → 0
     let hx = 0;
-    let hy = 0;
+    let hy = life.arrivalGlance ?? 0;
     switch (life.act) {
       case 'nod': {
         // Nodding to the beat, easing in and out of the phrase. ~100 bpm, a little per person.
@@ -205,8 +282,14 @@ export class CarLife {
       case 'radio':
         // A glance down at the radio on his left chest.
         hx = 0.32 * bump;
-        hy = -0.22 * bump;
+        hy += -0.22 * bump;
         break;
+      case 'doze': {
+        // Slow late-night chin droop followed by a soft catch back upright.
+        const droop = u < 0.78 ? Math.pow(u / 0.78, 1.5) : Math.max(0, 1 - (u - 0.78) / 0.22);
+        hx = 0.14 * droop;
+        break;
+      }
     }
     p.head.rotation.x += hx;
     p.head.rotation.y += hy;

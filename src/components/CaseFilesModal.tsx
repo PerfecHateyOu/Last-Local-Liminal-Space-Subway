@@ -31,6 +31,8 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
   initialTab = 'anomalies',
 }) => {
   const [activeTab, setActiveTab] = useState<'anomalies' | 'polaroids' | 'tapes' | 'endings'>(initialTab);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'documented' | 'unconfirmed' | 'redacted'>('all');
+  const [routeFilter, setRouteFilter] = useState<'all' | 'G' | 'L' | '7'>('all');
   const [selectedPhoto, setSelectedPhoto] = useState<PolaroidPhoto | null>(null);
   // Esc closes an enlarged print first (its own Overlay is on top), then the Case Files.
 
@@ -49,6 +51,13 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
   const allPhotos = [...currentPhotos, ...persistentPhotos].filter(
     (p, idx, arr) => arr.findIndex((x) => x.id === p.id) === idx
   );
+  const storyPhotos = allPhotos.filter((p) => p.source !== 'freeplay');
+  const freePlayPhotos = allPhotos.filter((p) => p.source === 'freeplay');
+
+  const routeSightings = (['G', 'L', '7'] as const).map((r) => ({
+    route: r,
+    count: PSYCH_IDS.filter((id) => archive[id]?.routes?.includes(r)).length,
+  }));
 
   const achievements = loadAchievements();
   const unlockedAchievementsCount = ACHIEVEMENT_IDS.filter((id) => !!achievements[id]).length;
@@ -159,69 +168,146 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
         <div id="cf-panel" role="tabpanel" aria-labelledby={`cf-tab-${activeTab}`} className="relative z-10">
           {/* TAB 1: ANOMALIES: a card per anomaly, grouped by class */}
           {activeTab === 'anomalies' && (
-            <div className="space-y-5">
+            <div className="space-y-4">
+              {/* Compact status & line filters + route discovery readout */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-paper-line">
+                <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter anomalies by status">
+                  {(
+                    [
+                      ['all', 'All'],
+                      ['documented', 'Documented'],
+                      ['unconfirmed', 'Unconfirmed'],
+                      ['redacted', 'Undiscovered'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setStatusFilter(val)}
+                      aria-pressed={statusFilter === val}
+                      className={`px-2 py-1 rounded-sm font-mono text-3xs uppercase tracking-wider transition-colors ${
+                        statusFilter === val
+                          ? 'bg-paper-ink text-cream font-black'
+                          : 'bg-paper-2 text-paper-dim hover:text-paper-ink font-bold'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-1" role="group" aria-label="Filter anomalies by subway line">
+                  {(['all', 'G', 'L', '7'] as const).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      onClick={() => setRouteFilter(r)}
+                      aria-pressed={routeFilter === r}
+                      className={`px-2 py-1 rounded-sm font-mono text-3xs uppercase tracking-wider transition-colors ${
+                        routeFilter === r
+                          ? 'bg-paper-ink text-cream font-black'
+                          : 'bg-paper-2 text-paper-dim hover:text-paper-ink font-bold'
+                      }`}
+                    >
+                      {r === 'all' ? 'All Lines' : `${r} Line`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {routeSightings.some((s) => s.count > 0) && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-3xs text-paper-dim">
+                  <span className="uppercase tracking-wider font-bold text-paper-ink">Line sightings:</span>
+                  {routeSightings.map((s) => (
+                    <span key={s.route} className="tabular-nums">
+                      {s.route}: <strong className="text-paper-ink">{s.count}</strong>/13
+                    </span>
+                  ))}
+                </div>
+              )}
               {documentedCount === 0 && !PSYCH_IDS.some((id) => entryState(archive[id]) === 'unconfirmed') && (
                 <p className="text-xs italic text-paper-dim">Nothing witnessed yet. Anomalies you see on a ride are filed here.</p>
               )}
-              {PSYCH_CLASS.map((cls, tier) => {
-                const ids = PSYCH_IDS.filter((id) => PSYCH_ENTRIES[id].tier === tier);
-                if (!ids.length) return null;
-                return (
-                  <section key={cls} aria-labelledby={`cf-class-${cls}`}>
-                    <h3 id={`cf-class-${cls}`} className="mb-2 font-mono text-2xs font-bold uppercase tracking-[0.18em] text-paper-dim">
-                      Class {cls}
-                    </h3>
-                    <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                      {ids.map((id) => {
-                        const def = PSYCH_ENTRIES[id];
-                        const state = entryState(archive[id]);
-                        const rec = archive[id];
-                        if (state === 'redacted') {
+              {(() => {
+                const matchingIds = PSYCH_IDS.filter((id) => {
+                  const rec = archive[id];
+                  const st = entryState(rec);
+                  if (statusFilter !== 'all' && st !== statusFilter) return false;
+                  if (routeFilter !== 'all' && !rec?.routes?.includes(routeFilter)) return false;
+                  return true;
+                });
+                if (matchingIds.length === 0) {
+                  return (
+                    <p className="py-6 text-center text-xs italic text-paper-dim">
+                      No anomaly entries match the current filter.
+                    </p>
+                  );
+                }
+                return PSYCH_CLASS.map((cls, tier) => {
+                  const ids = matchingIds.filter((id) => PSYCH_ENTRIES[id].tier === tier);
+                  if (!ids.length) return null;
+                  return (
+                    <section key={cls} aria-labelledby={`cf-class-${cls}`}>
+                      <h3 id={`cf-class-${cls}`} className="mb-2 font-mono text-2xs font-bold uppercase tracking-[0.18em] text-paper-dim">
+                        Class {cls}
+                      </h3>
+                      <ul className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
+                        {ids.map((id) => {
+                          const def = PSYCH_ENTRIES[id];
+                          const state = entryState(archive[id]);
+                          const rec = archive[id];
+                          if (state === 'redacted') {
+                            return (
+                              <li key={id} data-state="redacted" className="p-2 rounded-sm border border-dashed border-paper-line bg-black/5 text-paper-dim" aria-label={`Class ${cls}, not yet witnessed`}>
+                                <div className="aspect-[4/3] rounded-sm bg-paper-2 flex items-center justify-center">
+                                  <Lock className="w-4 h-4 opacity-50" aria-hidden="true" />
+                                </div>
+                                <div className="mt-1.5 h-3 w-3/4 rounded-sm bg-paper-ink/80" aria-hidden="true" />
+                                <div className="mt-1 h-2 w-1/2 rounded-sm bg-paper-ink/25" aria-hidden="true" />
+                              </li>
+                            );
+                          }
                           return (
-                            <li key={id} data-state="redacted" className="p-2 rounded-sm border border-dashed border-paper-line bg-black/5 text-paper-dim" aria-label={`Class ${cls}, not yet witnessed`}>
-                              <div className="aspect-[4/3] rounded-sm bg-paper-2 flex items-center justify-center">
-                                <Lock className="w-4 h-4 opacity-50" aria-hidden="true" />
+                            <li key={id} data-state={state} className="p-2 rounded-sm border border-paper-line bg-white/60 text-paper-ink">
+                              {/* A polaroid slot */}
+                              <div className="aspect-[4/3] rounded-sm bg-film p-1 shadow-sm border border-paper-line">
+                                <div className="w-full h-full rounded-[1px] bg-paper-ink/90 flex items-center justify-center">
+                                  <Eye className="w-4 h-4 text-film-2/70" aria-hidden="true" />
+                                </div>
                               </div>
-                              <div className="mt-1.5 h-3 w-3/4 rounded-sm bg-paper-ink/80" aria-hidden="true" />
-                              <div className="mt-1 h-2 w-1/2 rounded-sm bg-paper-ink/25" aria-hidden="true" />
+                              <div className="mt-1.5 flex items-start justify-between gap-1">
+                                <strong className="font-extrabold text-xs leading-tight">{def.title}</strong>
+                              </div>
+                              <StatusChip state={state} className="mt-1" />
+                              {state === 'documented' ? (
+                                <>
+                                  <p className="mt-1 text-2xs leading-snug text-[#3a3b34]">{def.note}</p>
+                                  <p className="mt-1 font-mono text-3xs text-paper-dim">
+                                    Seen {rec.seen}× · caught {rec.caught}
+                                  </p>
+                                </>
+                              ) : (
+                                <p className="mt-1 text-2xs italic leading-snug text-paper-dim">Seen, not flagged in time.</p>
+                              )}
+                              {(rec.routes?.length || rec.lastStation) && (
+                                <p className="mt-0.5 font-mono text-4xs text-paper-dim truncate">
+                                  {rec.routes?.length ? `${rec.routes.join('·')} Line` : ''}
+                                  {rec.routes?.length && rec.lastStation ? ' · ' : ''}
+                                  {rec.lastStation || ''}
+                                </p>
+                              )}
                             </li>
                           );
-                        }
-                        return (
-                          <li key={id} data-state={state} className="p-2 rounded-sm border border-paper-line bg-white/60 text-paper-ink">
-                            {/* A polaroid slot */}
-                            <div className="aspect-[4/3] rounded-sm bg-film p-1 shadow-sm border border-paper-line">
-                              <div className="w-full h-full rounded-[1px] bg-paper-ink/90 flex items-center justify-center">
-                                <Eye className="w-4 h-4 text-film-2/70" aria-hidden="true" />
-                              </div>
-                            </div>
-                            <div className="mt-1.5 flex items-start justify-between gap-1">
-                              <strong className="font-extrabold text-xs leading-tight">{def.title}</strong>
-                            </div>
-                            <StatusChip state={state} className="mt-1" />
-                            {state === 'documented' ? (
-                              <>
-                                <p className="mt-1 text-2xs leading-snug text-[#3a3b34]">{def.note}</p>
-                                <p className="mt-1 font-mono text-3xs text-paper-dim">
-                                  Seen {rec.seen}× · caught {rec.caught}
-                                </p>
-                              </>
-                            ) : (
-                              <p className="mt-1 text-2xs italic leading-snug text-paper-dim">Seen, not flagged in time.</p>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </section>
-                );
-              })}
+                        })}
+                      </ul>
+                    </section>
+                  );
+                });
+              })()}
             </div>
           )}
 
           {/* TAB 2: POLAROID GALLERY */}
           {activeTab === 'polaroids' && (
-            <div>
+            <div className="space-y-5">
               {allPhotos.length === 0 ? (
                 <div className="py-12 text-center text-paper-mute">
                   <ImageIcon className="w-10 h-10 mx-auto mb-2 opacity-50" aria-hidden="true" />
@@ -229,38 +315,83 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
                   <p className="text-xs mt-1">{engine?.isTouch ? 'Tap Camera' : 'Press C'} on the train to take one. Prints develop after the ride.</p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {allPhotos.map((photo) => (
-                    <div
-                      key={photo.id}
-                      onClick={() => setSelectedPhoto(photo)}
-                      className="cursor-pointer bg-[#f7f5ed] p-2 rounded shadow-md border border-paper-line hover:border-paper-ink hover:shadow-lg transition-all text-center group"
-                    >
-                      <div className="aspect-square bg-paper-ink rounded-sm overflow-hidden mb-1.5 relative flex items-center justify-center">
-                        {photo.dataUrl ? (
-                          <img
-                            src={photo.dataUrl}
-                            alt={`Polaroid at stop ${photo.stop}`}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <span className="text-3xs font-mono text-faint">SILVER PRINT</span>
-                        )}
-                        {photo.hasAnomalyInFrustum && (
-                          <StatusChip state="caught" className="absolute top-1 right-1" />
-                        )}
+                <>
+                  {storyPhotos.length > 0 && (
+                    <section aria-label="Story evidence prints">
+                      {freePlayPhotos.length > 0 && (
+                        <h3 className="mb-2 font-mono text-2xs font-bold uppercase tracking-[0.18em] text-paper-dim">
+                          Story Evidence ({storyPhotos.length})
+                        </h3>
+                      )}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {storyPhotos.map((photo) => (
+                          <div
+                            key={photo.id}
+                            onClick={() => setSelectedPhoto(photo)}
+                            className="cursor-pointer bg-[#f7f5ed] p-2 rounded shadow-md border border-paper-line hover:border-paper-ink hover:shadow-lg transition-all text-center group"
+                          >
+                            <div className="aspect-square bg-paper-ink rounded-sm overflow-hidden mb-1.5 relative flex items-center justify-center">
+                              {photo.dataUrl ? (
+                                <img
+                                  src={photo.dataUrl}
+                                  alt={`Polaroid at ${photo.stationName || `stop ${photo.stop}`}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span className="text-3xs font-mono text-faint">SILVER PRINT</span>
+                              )}
+                              {photo.hasAnomalyInFrustum && (
+                                <StatusChip state="caught" className="absolute top-1 right-1" />
+                              )}
+                            </div>
+                            <div className="text-3xs font-mono text-paper-dim truncate">
+                              {photo.routeId} · {photo.stationName || `Stop ${photo.stop}`} · Car {photo.carIndex === 0 ? 'A' : photo.carIndex === 1 ? 'B' : 'C'}
+                            </div>
+                            <div className="text-2xs font-bold text-paper-ink truncate mt-0.5">
+                              {photo.hasAnomalyInFrustum ? photo.anomalyName || 'Anomaly Caught' : 'Standard Car'}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                      <div className="text-3xs font-mono text-paper-dim truncate">
-                        Stop {photo.stop} · Car {photo.carIndex === 0 ? 'A' : photo.carIndex === 1 ? 'B' : 'C'}
-                      </div>
-                      <div className="text-2xs font-bold text-paper-ink truncate mt-0.5">
-                        {photo.hasAnomalyInFrustum ? photo.anomalyName || 'Anomaly Caught' : 'Standard Car'}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    </section>
+                  )}
 
+                  {freePlayPhotos.length > 0 && (
+                    <section aria-label="Free Play session prints" className="pt-3 border-t border-paper-line">
+                      <h3 className="mb-2 font-mono text-2xs font-bold uppercase tracking-[0.18em] text-paper-dim">
+                        Free Play Session Prints ({freePlayPhotos.length} · Not Filed)
+                      </h3>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                        {freePlayPhotos.map((photo) => (
+                          <div
+                            key={photo.id}
+                            onClick={() => setSelectedPhoto(photo)}
+                            className="cursor-pointer bg-[#f7f5ed] p-2 rounded shadow-md border border-dashed border-paper-line hover:border-paper-ink transition-all text-center group"
+                          >
+                            <div className="aspect-square bg-paper-ink rounded-sm overflow-hidden mb-1.5 relative flex items-center justify-center">
+                              {photo.dataUrl ? (
+                                <img
+                                  src={photo.dataUrl}
+                                  alt={`Free Play snapshot at ${photo.stationName || `stop ${photo.stop}`}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <span className="text-3xs font-mono text-faint">FREE PLAY</span>
+                              )}
+                            </div>
+                            <div className="text-3xs font-mono text-paper-dim truncate">
+                              {photo.routeId} · {photo.stationName || `Stop ${photo.stop}`} · Car {photo.carIndex === 0 ? 'A' : photo.carIndex === 1 ? 'B' : 'C'}
+                            </div>
+                            <div className="text-2xs font-bold text-paper-dim truncate mt-0.5">
+                              Free Play Snapshot
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                </>
+              )}
             </div>
           )}
 
@@ -452,7 +583,7 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
           </div>
           <div className="flex items-center justify-between border-b border-paper-line pb-2 mb-2">
             <span className="font-mono text-xs font-bold text-paper-dim">
-              STOP {selectedPhoto.stop} // CAR {selectedPhoto.carIndex === 0 ? 'A' : selectedPhoto.carIndex === 1 ? 'B' : 'C'}
+              {selectedPhoto.routeId} LINE // {selectedPhoto.stationName ? selectedPhoto.stationName.toUpperCase() : `STOP ${selectedPhoto.stop}`} // CAR {selectedPhoto.carIndex === 0 ? 'A' : selectedPhoto.carIndex === 1 ? 'B' : 'C'}
             </span>
             <span className="font-mono text-xs text-paper-dim">EXP {selectedPhoto.exposureQuality}%</span>
           </div>
