@@ -71,4 +71,16 @@ describe('endings archive', () => {
     localStorage.setItem(ENDINGS_ARCHIVE_KEY, '{not json');
     expect(loadEndingsArchive()).toEqual({});
   });
+  test('normalizes previously migrated { first, count } entries and skips malformed entries', () => {
+    localStorage.setItem(
+      ENDINGS_ARCHIVE_KEY,
+      JSON.stringify({
+        civilian_extraction: { first: 1700000100000, count: 2 },
+        exposed: 'not-an-object',
+      }),
+    );
+    expect(loadEndingsArchive()).toEqual({
+      civilian_extraction: { id: 'civilian_extraction', discoveredAt: 1700000100000, count: 2 },
+    });
+  });
 });
