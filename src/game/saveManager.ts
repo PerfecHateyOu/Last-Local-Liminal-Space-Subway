@@ -201,23 +201,35 @@ export function ensureSaveCompatibility(
     };
   }
 
-  // Non-destructively fold legacy courtSq_endingsArchive into gtrain-endings if present
+  // Non-destructively fold legacy courtSq_endingsArchive into gtrain-endings using canonical EndingArchiveEntry shape
   try {
     const legacyEndingsRaw = storage.getItem('courtSq_endingsArchive');
     if (legacyEndingsRaw) {
       const legacyParsed = JSON.parse(legacyEndingsRaw);
       if (legacyParsed && typeof legacyParsed === 'object' && !Array.isArray(legacyParsed)) {
-        const currentEndings = safeReadJson<Record<string, { first: number; count: number }>>('gtrain-endings', {}, storage);
-        const merged: Record<string, { first: number; count: number }> = { ...currentEndings };
+        const rawCurrent = safeReadJson<unknown>('gtrain-endings', {}, storage);
+        const currentEndings: Record<string, unknown> =
+          rawCurrent && typeof rawCurrent === 'object' && !Array.isArray(rawCurrent)
+            ? (rawCurrent as Record<string, unknown>)
+            : {};
+        const merged: Record<string, unknown> = { ...currentEndings };
         let changed = false;
-        for (const [id, entry] of Object.entries(legacyParsed as Record<string, any>)) {
-          if (!entry || typeof entry !== 'object') continue;
+        for (const [id, entry] of Object.entries(legacyParsed as Record<string, unknown>)) {
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+          const rec = entry as Record<string, unknown>;
           const prev = merged[id];
           if (!prev) {
-            merged[id] = {
-              first: typeof entry.first === 'number' ? entry.first : now,
-              count: typeof entry.count === 'number' && entry.count > 0 ? entry.count : 1,
-            };
+            const discoveredAt =
+              typeof rec.discoveredAt === 'number' && Number.isFinite(rec.discoveredAt)
+                ? rec.discoveredAt
+                : typeof rec.first === 'number' && Number.isFinite(rec.first)
+                  ? rec.first
+                  : now;
+            const count =
+              typeof rec.count === 'number' && Number.isFinite(rec.count) && rec.count > 0
+                ? Math.floor(rec.count)
+                : 1;
+            merged[id] = { id, discoveredAt, count };
             changed = true;
           }
         }

@@ -98,15 +98,35 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(psych.adswap.caught).toBe(2);
     expect(psych.faceturn.seen).toBe(1);
 
-    // Legacy courtSq_endingsArchive folded into gtrain-endings cleanly
+    // Legacy courtSq_endingsArchive folded into gtrain-endings cleanly in canonical EndingArchiveEntry shape
     const endings = safeReadJson<Record<string, any>>('gtrain-endings', {}, store);
-    expect(endings.civilian_extraction.count).toBe(2);
+    expect(endings.civilian_extraction).toEqual({
+      id: 'civilian_extraction',
+      discoveredAt: 1700000100000,
+      count: 2,
+    });
 
     // Second run is a clean idempotent no-op
     const second = ensureSaveCompatibility(store, 1710000005000);
     expect(second.status).toBe('up_to_date');
     expect(second.version).toBe(SAVE_SCHEMA_VERSION);
     expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, store).civilian_extraction.count).toBe(2);
+  });
+
+  it('preserves canonical id, discoveredAt, and count when migrating courtSq_endingsArchive', () => {
+    const store = new MemoryStorage();
+    store.data.set(
+      'courtSq_endingsArchive',
+      JSON.stringify({
+        secret_mask: { id: 'secret_mask', discoveredAt: 1700000000123, count: 3 },
+      })
+    );
+
+    const res = ensureSaveCompatibility(store, 1710000000000);
+    expect(res.status).toBe('migrated');
+    expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, store)).toEqual({
+      secret_mask: { id: 'secret_mask', discoveredAt: 1700000000123, count: 3 },
+    });
   });
 
   it('preserves all original legacy data intact when QuotaExceededError occurs', () => {
