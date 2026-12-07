@@ -58,6 +58,7 @@ import {
   echoIdFromTid,
   echoTidOf,
   isEchoTid,
+  loadEchoArchive,
   recordEchoDiscovery,
   type EchoDef,
 } from './echoes';
@@ -409,6 +410,7 @@ export class GameEngine {
     echo: EchoDef;
     isNew: boolean;
     saved: boolean;
+    offRecord?: boolean;
     discoveredCount: number;
     totalCount: number;
   } | null = null;
@@ -2717,14 +2719,28 @@ export class GameEngine {
     }
     this.prevDir = (this.prevDir || new THREE.Vector3()).copy(this.dirVec);
 
-    // Center gaze raycasting (with optional accessibility aim assistance)
+    // Center gaze raycasting (with optional accessibility aim assistance).
+    // Echoes are strictly non-scorable and must never block or hijack live anomaly targets.
+    const isLiveAnomalyTid = (candidate: string | null | undefined): boolean =>
+      Boolean(candidate) && this.active.some((a) => a.at !== null && a.tids.includes(candidate!));
+
     const activeTargets = this.carBuilder.getActiveTargets();
     this.raycaster.setFromCamera(this.centerVec, this.camera);
     const hits = this.raycaster.intersectObjects(activeTargets, false);
     let hit = hits[0];
     let tid = hit && hit.distance < 14 ? (hit.object.userData.tid as string) : null;
 
-    if (settings.get().aimAssist && (!tid || (!isEchoTid(tid) && !tid.startsWith('gangway:')))) {
+    if (isEchoTid(tid)) {
+      const behindLiveAnom = hits.find(
+        (h) => h.distance < 14 && isLiveAnomalyTid(h.object.userData.tid as string | undefined)
+      );
+      if (behindLiveAnom) {
+        hit = behindLiveAnom;
+        tid = behindLiveAnom.object.userData.tid as string;
+      }
+    }
+
+    if (settings.get().aimAssist && !tid) {
       const offsets: ReadonlyArray<readonly [number, number]> = [
         [0, -0.045],
         [0, 0.045],
@@ -2732,19 +2748,34 @@ export class GameEngine {
         [0.045, 0],
       ];
       const probe = new THREE.Vector2();
+      let fallbackHit: THREE.Intersection | undefined;
+      let fallbackTid: string | null = null;
       for (const [ox, oy] of offsets) {
         probe.set(ox, oy);
         this.raycaster.setFromCamera(probe, this.camera);
         const altHits = this.raycaster.intersectObjects(activeTargets, false);
+        const liveAlt = altHits.find(
+          (h) => h.distance < 14 && isLiveAnomalyTid(h.object.userData.tid as string | undefined)
+        );
+        if (liveAlt) {
+          hit = liveAlt;
+          tid = liveAlt.object.userData.tid as string;
+          break;
+        }
         const alt = altHits[0];
         if (!alt || alt.distance >= 14) continue;
         const altTid = alt.object.userData.tid as string | undefined;
         if (!altTid) continue;
-        if (!tid || (isEchoTid(altTid) && alt.distance <= ECHO_INTERACT_DIST) || (altTid.startsWith('gangway:') && alt.distance < 3.5)) {
-          hit = alt;
-          tid = altTid;
-          break;
+        if (!fallbackHit) {
+          if (!isEchoTid(altTid) || alt.distance <= ECHO_INTERACT_DIST) {
+            fallbackHit = alt;
+            fallbackTid = altTid;
+          }
         }
+      }
+      if (!tid && fallbackHit && fallbackTid) {
+        hit = fallbackHit;
+        tid = fallbackTid;
       }
       // Restore center ray for seat lookup
       this.raycaster.setFromCamera(this.centerVec, this.camera);
@@ -3429,14 +3460,18 @@ export class GameEngine {
 
     const stopLabel = this.seg ? `${this.seg.stop}${this.seg.b ? 'b' : ''}` : String(this.bandStop);
     const stopName = routeManager.getStopName(this.seg ? this.seg.stop : this.bandStop);
+    const isOffRecordRide = offRecord() || this.freePlay;
     const alreadyInRide = this.rideEchoes.has(def.id);
-    const res = alreadyInRide
-      ? { valid: true, isNew: false, saved: !offRecord() && !this.freePlay, archive: undefined }
-      : recordEchoDiscovery(def.id, {
-          routeId: routeManager.routeId,
-          stopName,
-          forceOffRecord: this.freePlay,
-        });
+    const existingArchive = loadEchoArchive();
+    const alreadyPersisted = Boolean(existingArchive[def.id]);
+    const res =
+      alreadyInRide && (alreadyPersisted || isOffRecordRide)
+        ? { valid: true, isNew: false, saved: alreadyPersisted && !isOffRecordRide, archive: existingArchive }
+        : recordEchoDiscovery(def.id, {
+            routeId: routeManager.routeId,
+            stopName,
+            forceOffRecord: this.freePlay,
+          });
 
     const rideEntry = this.rideEchoes.record(def, { stop: stopLabel, t: this.GT, isNew: res.isNew });
     if (rideEntry.added && !this.freePlay) {
@@ -3454,6 +3489,7 @@ export class GameEngine {
       echo: def,
       isNew: res.isNew,
       saved: res.saved,
+      offRecord: isOffRecordRide,
       discoveredCount: countDiscoveredEchoes(res.archive),
       totalCount: ECHOES.length,
     };

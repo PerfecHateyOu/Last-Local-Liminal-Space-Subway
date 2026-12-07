@@ -73,7 +73,7 @@ test.describe('Echoes, Post-Ride Reports & Expanded Accessibility E2E', () => {
     expect(after.storedKeys).toEqual(['expired_transfer']);
   });
 
-  test('Post-Ride Report records actual events, expands timeline, archives into Case Files, and leaves Free Play unaffected', async ({
+  test('Post-Ride Report records actual events, expands timeline, and archives into Case Files', async ({
     page,
   }) => {
     const game = await board(page, { skipIntro: true });
@@ -125,30 +125,238 @@ test.describe('Echoes, Post-Ride Reports & Expanded Accessibility E2E', () => {
     await firstReportBtn.click();
     await expect(cf.getByTestId('ride-report-details')).toContainText('Expired Transfer');
     await expect(cf.getByRole('button', { name: /Back to archived journeys/ })).toBeVisible();
+  });
 
-    // Now verify Free Play does NOT write any Story Mode ride reports
-    const beforeReportsCount = await page.evaluate(
-      () => JSON.parse(localStorage.getItem('gtrain-ride-reports') || '[]').length
-    );
-    expect(beforeReportsCount).toBe(1);
+  test('Free Play, Practice (Chapter II), and Debug sessions remain excluded from ride-report and Echo archival', async ({
+    page,
+  }) => {
+    const game = await board(page, { skipIntro: true });
 
-    await page.getByRole('button', { name: 'Close Case Files' }).click();
-    await page.getByRole('button', { name: 'Title' }).click();
-    await page.getByRole('button', { name: 'Free Play', exact: true }).click();
-    const run = runner(page);
-    await run(`
+    // 1. Practice run (Chapter II) -> Travel Report shows PRACTICE and archives nothing
+    await game(`
+      G.freePlay = false;
+      G.debug = false;
+      G.startChapter = 2;
+      G.startIntro();
+      G.endCutscene(true);
+      G.interactEcho('expired_transfer');
+      G.closeEcho();
+      G.finalExitChoice = 'escalators';
+      G.endGame();
+    `);
+    await expect(page.getByTestId('practice-tag')).toBeVisible();
+    expect(
+      await page.evaluate(() => ({
+        reports: JSON.parse(localStorage.getItem('gtrain-ride-reports') || '[]').length,
+        echoes: Object.keys(JSON.parse(localStorage.getItem('gtrain-echoes') || '{}')).length,
+      }))
+    ).toEqual({ reports: 0, echoes: 0 });
+
+    // 2. Debug run -> Travel Report shows DEBUG RUN and archives nothing
+    await game(`
+      G.freePlay = false;
+      G.startChapter = 1;
+      G.debug = true;
+      G.startIntro();
+      G.endCutscene(true);
+      G.interactEcho('expired_transfer');
+      G.closeEcho();
+      G.finalExitChoice = 'escalators';
+      G.endGame();
+    `);
+    await expect(page.getByTestId('debug-run-tag')).toBeVisible();
+    expect(
+      await page.evaluate(() => ({
+        reports: JSON.parse(localStorage.getItem('gtrain-ride-reports') || '[]').length,
+        echoes: Object.keys(JSON.parse(localStorage.getItem('gtrain-echoes') || '{}')).length,
+      }))
+    ).toEqual({ reports: 0, echoes: 0 });
+
+    // 3. Free Play -> Free Play complete screen, archives nothing
+    await game(`
+      G.debug = false;
+      G.startChapter = 1;
+      G.freePlay = true;
+      G.startIntro();
+      G.endCutscene(true);
       G.interactEcho('doodled_map');
       G.closeEcho();
       G.endGame();
     `);
     await expect(page.getByRole('heading', { name: 'Free Play complete' })).toBeVisible();
+    expect(
+      await page.evaluate(() => ({
+        reports: JSON.parse(localStorage.getItem('gtrain-ride-reports') || '[]').length,
+        echoes: Object.keys(JSON.parse(localStorage.getItem('gtrain-echoes') || '{}')).length,
+      }))
+    ).toEqual({ reports: 0, echoes: 0 });
+  });
 
-    const afterFreePlay = await page.evaluate(() => ({
-      reports: JSON.parse(localStorage.getItem('gtrain-ride-reports') || '[]').length,
-      echoes: Object.keys(JSON.parse(localStorage.getItem('gtrain-echoes') || '{}')),
-    }));
-    expect(afterFreePlay.reports).toBe(1);
-    expect(afterFreePlay.echoes).toEqual(['expired_transfer']); // doodled_map in Free Play stayed off-record
+  test('Failed Echo saves retry on repeat inspection and Echoes never block or hijack live anomalies', async ({
+    page,
+  }) => {
+    const game = await board(page, { skipIntro: true });
+
+    // 1. Failed Echo write must NOT claim "Filed in Case Files" on repeat inspection, and must retry once storage works
+    const echoRetry = await game<{ firstSaved: boolean; retrySaved: boolean; archivedAfterRetry: boolean }>(`
+      ride(1); G.seg._masks = []; G.Q = [];
+      const origSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, val) {
+        if (key === 'gtrain-echoes') {
+          const e = new Error('QuotaExceededError');
+          e.name = 'QuotaExceededError';
+          throw e;
+        }
+        return origSetItem.call(this, key, val);
+      };
+      G.interactEcho('expired_transfer');
+      const firstSaved = Boolean(G.activeEcho && G.activeEcho.saved);
+      G.closeEcho();
+
+      // Repeat inspection while storage still fails must STILL report saved: false
+      G.interactEcho('expired_transfer');
+      const stillUnsaved = Boolean(G.activeEcho && G.activeEcho.saved);
+      G.closeEcho();
+
+      // Restore storage and inspect again -> retry succeeds and persists cleanly
+      Storage.prototype.setItem = origSetItem;
+      G.interactEcho('expired_transfer');
+      const retrySaved = Boolean(G.activeEcho && G.activeEcho.saved);
+      G.closeEcho();
+      const archivedAfterRetry = Boolean(JSON.parse(localStorage.getItem('gtrain-echoes') || '{}').expired_transfer);
+      return { firstSaved: firstSaved || stillUnsaved, retrySaved, archivedAfterRetry };
+    `);
+    expect(echoRetry.firstSaved).toBe(false);
+    expect(echoRetry.retrySaved).toBe(true);
+    expect(echoRetry.archivedAfterRetry).toBe(true);
+
+    // 2. Aiming at a live anomaly with aimAssist ON (even with an Echo placed directly in the sightline) must never be blocked/hijacked
+    const anomalyPriority = await game<{ flaggedTid: string | null; flagCount: number; echoInView: string | null }>(`
+      window.__S.set({ aimAssist: true });
+      const ad = G.carBuilder.acrossAds[0];
+      G.active = [{
+        id: 'adswap', tier: 1, tids: [ad.tid], obj: ad.mesh, desc: 'Ad changed',
+        trigger: 0, at: G.GT - 1, apply: () => {}, revert: () => {},
+      }];
+      const pos = ad.mesh.getWorldPosition(new (window.__R.camera.position.constructor)());
+      G.eyePos.set(pos.x, 1.35, 0);
+      G.yaw = G.ty = Math.atan2(-(pos.x - G.eyePos.x), -(pos.z - G.eyePos.z));
+      G.pitch = G.tp = Math.atan2(pos.y - 1.35, Math.hypot(pos.x - G.eyePos.x, pos.z - G.eyePos.z));
+      // Temporarily place an Echo prop directly halfway between the eye and the live anomaly
+      const echoProp = G.carBuilder.echoProps.find((p) => p.def.id === 'expired_transfer');
+      const savedEchoPos = echoProp.group.position.clone();
+      echoProp.group.position.set(pos.x, (1.35 + pos.y) * 0.5, pos.z * 0.5);
+      echoProp.group.updateMatrixWorld(true);
+      G.update(0.05);
+      G.flagHeld = true;
+      advance(1.0);
+      G.flagHeld = false;
+      const out = { flaggedTid: G.gazeTid, flagCount: G.segFlags.length, echoInView: G.echoInView ? G.echoInView.id : null };
+      echoProp.group.position.copy(savedEchoPos);
+      echoProp.group.updateMatrixWorld(true);
+      return out;
+    `);
+    expect(anomalyPriority.flaggedTid).toMatch(/^ad:/);
+    expect(anomalyPriority.flagCount).toBe(1);
+    expect(anomalyPriority.echoInView).toBeNull();
+  });
+
+  test('Malformed ride reports cannot crash Case Files or ReportScreen', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    const game = await board(page, { skipIntro: true });
+    await game(`
+      ride(1); G.seg._masks = []; G.Q = [];
+      G.finalExitChoice = 'escalators';
+      G.endGame();
+    `);
+    await expect(page.getByRole('heading', { name: 'Travel Report' })).toBeVisible();
+
+    // Inject a malformed in-memory lastRideReport (missing echoes/evidence) -> ReportScreen must stay healthy
+    await page.evaluate(() => {
+      const G = (window as any).__G;
+      G.lastRideReport = {
+        version: 1,
+        id: 'corrupt_mem',
+        completedAt: Date.now(),
+        routeId: 'G',
+        endingId: 'dawn_horizon',
+        endingTitle: 'Dawn Horizon',
+        durationSec: 99,
+        sanity: {},
+        suspicion: {},
+        anomalies: {},
+        timeline: [],
+        stops: [],
+      };
+      G.notifyUI();
+    });
+    await expect(page.getByRole('heading', { name: 'Travel Report' })).toBeVisible();
+    await expect(page.getByTestId('ride-report-details')).toHaveCount(0);
+
+    // Seed localStorage with mixed malformed reports (missing echoes/evidence, wrong version, invalid tone) + 1 valid report
+    await page.evaluate(() => {
+      const existing = JSON.parse(localStorage.getItem('gtrain-ride-reports') || '[]');
+      const malformed = [
+        {
+          version: 1,
+          id: 'bad_missing_fields',
+          completedAt: 1710000000000,
+          routeId: 'G',
+          endingId: 'dawn_horizon',
+          endingTitle: 'Dawn Horizon',
+          durationSec: 120,
+          sanity: {},
+          suspicion: {},
+          anomalies: {},
+          timeline: [],
+          stops: [],
+        },
+        { ...existing[0], id: 'bad_version', version: 99 },
+        { ...existing[0], id: 'bad_tone', timeline: [{ kind: 'echo', t: 10, seq: 1, stop: '2', title: 'X', detail: 'Y', tone: 'INVALID' }] },
+        { ...existing[0], id: 'bad_duration', durationSec: -10 },
+      ];
+      localStorage.setItem('gtrain-ride-reports', JSON.stringify([...malformed, ...existing]));
+    });
+
+    await page.getByRole('button', { name: 'Case Files' }).click();
+    const cf = page.getByRole('dialog', { name: /Case Files/ });
+    await cf.getByRole('tab', { name: /Reports/ }).click();
+    await expect(cf.getByTestId('cf-reports-panel')).toContainText('Completed Story Mode Journeys (1)');
+    await cf.locator('[data-testid^="archived-report-"]').first().click();
+    await expect(cf.getByTestId('ride-report-details')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(cf).toHaveCount(0);
+
+    // Seed ONLY malformed reports -> Case Files Reports shows empty state cleanly without crashing
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'gtrain-ride-reports',
+        JSON.stringify([
+          {
+            version: 1,
+            id: 'only_bad',
+            completedAt: 1710000000000,
+            routeId: 'G',
+            endingId: 'dawn_horizon',
+            endingTitle: 'Dawn Horizon',
+            durationSec: 10,
+            sanity: {},
+            suspicion: {},
+            anomalies: {},
+            timeline: [],
+            stops: [],
+          },
+        ])
+      );
+    });
+    await page.getByRole('button', { name: 'Case Files' }).click();
+    const cf2 = page.getByRole('dialog', { name: /Case Files/ });
+    await cf2.getByRole('tab', { name: /Reports/ }).click();
+    await expect(cf2.getByTestId('cf-reports-panel')).toContainText('No archived ride reports yet');
+
+    expect(pageErrors).toEqual([]);
   });
 
   test('Expanded Accessibility: color vision, high contrast, text scaling, toggle-flag mode, and independent reset', async ({

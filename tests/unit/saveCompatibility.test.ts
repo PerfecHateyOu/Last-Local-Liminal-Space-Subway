@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
+import { buildRideReport, isValidRideReport } from '../../src/game/rideReports';
 import {
   ensureSaveCompatibility,
   exportSaveBundle,
@@ -180,15 +181,48 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(legacyCompat.status).toBe('migrated');
     expect(legacyCompat.corruptKeys).toEqual([]);
 
+    const validReport = buildRideReport({
+      completedAt: 1710000002000,
+      routeId: 'G',
+      routeName: 'G Brooklyn–Queens Crosstown',
+      origin: 'Hoyt–Schermerhorn',
+      terminus: 'Court Sq',
+      durationSec: 200,
+      endingId: 'dawn_horizon',
+      endingBadge: 'ENDING IV',
+      endingTitle: 'Dawn Horizon',
+      endingSummary: 'You stepped onto the escalator.',
+      nightmare: false,
+      filed: true,
+      startSanity: 100,
+      finalSanity: 84,
+      sanityRetainedPct: 84,
+      finalBand: [65, 85],
+      sanSamples: [{ stop: 2, san: 95, lo: 88, hi: 100, pos: 0.6 }],
+      finalSuspicion: 0,
+      peakSuspicion: 0,
+      interventions: 0,
+      susLog: [],
+      acc: { correct: 1, miss: 0, fp: 0 },
+      stopLog: [],
+      restraintDone: true,
+      restraintOK: true,
+      restraintWhy: 'Held',
+      trials: [],
+      polaroidsTaken: 1,
+      polaroidsWithAnomaly: 1,
+      evpTapeTitles: [],
+      echoes: [],
+      decisions: [],
+      events: [],
+    });
+
     // Add Echoes and Ride Reports, export backup, and restore into a fresh store
     store.data.set(
       'gtrain-echoes',
       JSON.stringify({ expired_transfer: { first: 1710000001000, count: 1, routeId: 'G', stopName: 'Fulton St' } })
     );
-    store.data.set(
-      'gtrain-ride-reports',
-      JSON.stringify([{ version: 1, id: 'ride_1', completedAt: 1710000002000, routeId: 'G', endingId: 'dawn_horizon', endingTitle: 'Dawn Horizon', durationSec: 200 }])
-    );
+    store.data.set('gtrain-ride-reports', JSON.stringify([validReport]));
 
     const bundle = exportSaveBundle(store, 1710000003000);
     expect(bundle.data['gtrain-echoes']).toBeDefined();
@@ -198,7 +232,110 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     const imported = importSaveBundle(JSON.stringify(bundle), freshStore, 1710000004000);
     expect(imported.ok).toBe(true);
     expect(safeReadJson<Record<string, any>>('gtrain-echoes', {}, freshStore).expired_transfer.count).toBe(1);
-    expect(safeReadJson<any[]>('gtrain-ride-reports', [], freshStore)).toHaveLength(1);
+    const restoredReports = safeReadJson<unknown[]>('gtrain-ride-reports', [], freshStore);
+    expect(restoredReports).toHaveLength(1);
+    expect(isValidRideReport(restoredReports[0])).toBe(true);
     expect(safeReadJson<Record<string, any>>('gtrain-psychlog', {}, freshStore).adswap.caught).toBe(2);
+  });
+
+  it('sanitizes or rejects malformed ride reports in imported backup bundles without corrupting valid progress', () => {
+    const validReport = buildRideReport({
+      completedAt: 1710000002000,
+      routeId: 'G',
+      routeName: 'G Brooklyn–Queens Crosstown',
+      origin: 'Hoyt–Schermerhorn',
+      terminus: 'Court Sq',
+      durationSec: 180,
+      endingId: 'civilian_extraction',
+      endingBadge: 'ENDING I',
+      endingTitle: 'Civilian Extraction',
+      endingSummary: 'You arrived at Court Sq.',
+      nightmare: false,
+      filed: true,
+      startSanity: 100,
+      finalSanity: 80,
+      sanityRetainedPct: 80,
+      finalBand: [65, 85],
+      sanSamples: [],
+      finalSuspicion: 0,
+      peakSuspicion: 0,
+      interventions: 0,
+      susLog: [],
+      acc: { correct: 0, miss: 0, fp: 0 },
+      stopLog: [],
+      restraintDone: false,
+      restraintOK: false,
+      restraintWhy: '',
+      trials: [],
+      polaroidsTaken: 0,
+      polaroidsWithAnomaly: 0,
+      evpTapeTitles: [],
+      echoes: [],
+      decisions: [],
+      events: [],
+    });
+
+    const malformedIncomplete = {
+      version: 1,
+      id: 'ride_bad_1',
+      completedAt: 1710000003000,
+      routeId: 'G',
+      endingId: 'dawn_horizon',
+      endingTitle: 'Dawn Horizon',
+      durationSec: 120,
+      sanity: {},
+      suspicion: {},
+      anomalies: {},
+      timeline: [],
+      stops: [],
+    };
+
+    // 1. Mixed bundle: healthy sibling keys + 1 valid report + 1 malformed report -> drops only the malformed report
+    const mixedStore = new MemoryStorage();
+    const mixedBundle = {
+      app: 'last-local',
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      exportedAt: 1710000010000,
+      data: {
+        'gtrain-psychlog': { adswap: { seen: 2, caught: 1, first: 1710000000000 } },
+        'gtrain-ride-reports': [malformedIncomplete, validReport],
+      },
+    };
+    const mixedRes = importSaveBundle(JSON.stringify(mixedBundle), mixedStore, 1710000011000);
+    expect(mixedRes.ok).toBe(true);
+    expect(mixedRes.droppedRideReports).toBe(1);
+    const storedAfterMixed = safeReadJson<unknown[]>('gtrain-ride-reports', [], mixedStore);
+    expect(storedAfterMixed).toHaveLength(1);
+    expect(isValidRideReport(storedAfterMixed[0])).toBe(true);
+    expect(safeReadJson<Record<string, any>>('gtrain-psychlog', {}, mixedStore).adswap.caught).toBe(1);
+
+    // 2. Bundle containing ONLY malformed ride reports is rejected and leaves existing progress untouched
+    const onlyBadBundle = {
+      app: 'last-local',
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      exportedAt: 1710000012000,
+      data: {
+        'gtrain-ride-reports': [malformedIncomplete],
+      },
+    };
+    const badRes = importSaveBundle(JSON.stringify(onlyBadBundle), mixedStore, 1710000013000);
+    expect(badRes.ok).toBe(false);
+    expect(badRes.error).toBe('invalid_format');
+    expect(safeReadJson<unknown[]>('gtrain-ride-reports', [], mixedStore)).toHaveLength(1);
+
+    // 3. Non-array gtrain-ride-reports alongside healthy sibling key skips corrupt reports without wiping existing valid reports
+    const nonArrayBundle = {
+      app: 'last-local',
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      exportedAt: 1710000014000,
+      data: {
+        'gtrain-psychlog': { adswap: { seen: 4, caught: 3, first: 1710000000000 } },
+        'gtrain-ride-reports': { corrupted: true },
+      },
+    };
+    const nonArrayRes = importSaveBundle(JSON.stringify(nonArrayBundle), mixedStore, 1710000015000);
+    expect(nonArrayRes.ok).toBe(true);
+    expect(safeReadJson<Record<string, any>>('gtrain-psychlog', {}, mixedStore).adswap.caught).toBe(3);
+    expect(safeReadJson<unknown[]>('gtrain-ride-reports', [], mixedStore)).toHaveLength(1);
   });
 });

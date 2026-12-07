@@ -16,6 +16,15 @@ async function runAxeAudit(page: Page): Promise<AxeViolationSummary[]> {
     await page.addScriptTag({ path: AXE_PATH });
   }
   return page.evaluate(async () => {
+    // Wait for Overlay opening fade-in animations (src/ui/Overlay.tsx) to settle at full opacity
+    // so axe-core contrast checks always measure resting colors rather than mid-fade frames.
+    await Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => /^overlay-/.test((a as CSSAnimation).animationName))
+        .map((a) => a.finished.catch(() => undefined))
+    );
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const axe = (window as unknown as {
       axe: {
         run: (

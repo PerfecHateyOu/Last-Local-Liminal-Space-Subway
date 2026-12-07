@@ -8,7 +8,7 @@
  */
 import React from 'react';
 import { ChevronDown, ChevronRight, Clock, Bookmark, Camera, Radio, ShieldAlert, CheckCircle2, XCircle, Compass } from 'lucide-react';
-import { formatDuration, formatTimestamp, type RideReport } from '../game/rideReports';
+import { formatDuration, formatTimestamp, isValidRideReport, type RideReport } from '../game/rideReports';
 
 interface RideReportDetailsProps {
   report: RideReport;
@@ -25,6 +25,8 @@ const TONE_BADGE: Record<'good' | 'warn' | 'bad' | 'neutral', { label: string; c
 
 export const RideReportDetails: React.FC<RideReportDetailsProps> = ({ report, standalone = false }) => {
   const [timelineOpen, setTimelineOpen] = React.useState(false);
+
+  if (!isValidRideReport(report)) return null;
 
   const totalAnomalies = report.anomalies.caught + report.anomalies.missed;
   const accuracyPct = totalAnomalies > 0 ? Math.round((report.anomalies.caught / totalAnomalies) * 100) : null;
@@ -292,7 +294,7 @@ export const RideReportDetails: React.FC<RideReportDetailsProps> = ({ report, st
             ) : (
               <ol className="divide-y divide-paper-line/70 text-2xs">
                 {report.timeline.map((ev) => {
-                  const badge = TONE_BADGE[ev.tone];
+                  const badge = TONE_BADGE[ev.tone] ?? TONE_BADGE.neutral;
                   return (
                     <li key={ev.seq} className="py-1.5 grid grid-cols-[3.5rem_1fr_auto] items-start gap-2">
                       <span className="font-mono text-3xs font-bold text-paper-dim tabular-nums">

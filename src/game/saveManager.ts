@@ -13,6 +13,8 @@
  * - Interrupted migrations (`status: 'migrating'`) recover cleanly on next boot.
  */
 
+import { sanitizeRideReports } from './rideReportSchema';
+
 export const SAVE_SCHEMA_VERSION = 1;
 export const SAVE_META_KEY = 'gtrain-save-meta';
 
@@ -266,6 +268,7 @@ export interface SaveBackupBundle {
 export interface SaveImportResult {
   ok: boolean;
   restoredKeys: number;
+  droppedRideReports?: number;
   error?: 'invalid_json' | 'invalid_format' | 'unsupported_version' | 'readonly' | 'quota' | 'blocked';
   message: string;
 }
@@ -377,10 +380,26 @@ export function importSaveBundle(
   }
 
   const incomingEntries: Array<[string, string]> = [];
+  let droppedRideReports = 0;
+  let malformedRideReportsKey = false;
   for (const [key, val] of Object.entries(bundle.data as Record<string, unknown>)) {
     if (!ALLOWED_BACKUP_KEYS.has(key) || val === undefined) continue;
+    let payload: unknown = val;
+    if (key === 'gtrain-ride-reports') {
+      if (!Array.isArray(val)) {
+        malformedRideReportsKey = true;
+        continue;
+      }
+      const sanitized = sanitizeRideReports(val);
+      droppedRideReports = Math.max(0, val.length - sanitized.length);
+      if (val.length > 0 && sanitized.length === 0) {
+        malformedRideReportsKey = true;
+        continue;
+      }
+      payload = sanitized;
+    }
     try {
-      incomingEntries.push([key, JSON.stringify(val)]);
+      incomingEntries.push([key, JSON.stringify(payload)]);
     } catch {
       return {
         ok: false,
@@ -389,6 +408,16 @@ export function importSaveBundle(
         message: 'Backup contains unserializable data. Existing progress was not changed.',
       };
     }
+  }
+
+  if (malformedRideReportsKey && incomingEntries.length === 0) {
+    return {
+      ok: false,
+      restoredKeys: 0,
+      droppedRideReports,
+      error: 'invalid_format',
+      message: 'Backup contains only malformed ride report data. Existing progress was not changed.',
+    };
   }
 
   // Snapshot current state for transactional rollback on mid-write failure
@@ -435,7 +464,11 @@ export function importSaveBundle(
     return {
       ok: true,
       restoredKeys: incomingEntries.length,
-      message: `Imported ${incomingEntries.length} saved ${incomingEntries.length === 1 ? 'record' : 'records'}.`,
+      ...(droppedRideReports > 0 ? { droppedRideReports } : {}),
+      message:
+        droppedRideReports > 0 || malformedRideReportsKey
+          ? `Imported ${incomingEntries.length} saved ${incomingEntries.length === 1 ? 'record' : 'records'} (malformed ride report entries skipped).`
+          : `Imported ${incomingEntries.length} saved ${incomingEntries.length === 1 ? 'record' : 'records'}.`,
     };
   } catch (err) {
     rollback();

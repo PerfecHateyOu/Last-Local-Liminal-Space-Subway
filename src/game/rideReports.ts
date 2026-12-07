@@ -15,9 +15,15 @@ import type { SanSample, StopLogRecord, SusLogEntry, TrialRecord } from '../type
 import { PSYCH_ENTRIES } from './psychLog';
 import { offRecord } from './practice';
 import { safeReadJson, safeWriteJson } from './saveManager';
+import {
+  MAX_RIDE_REPORTS,
+  RIDE_REPORT_SCHEMA_VERSION,
+  isValidRideReport,
+  sanitizeRideReports,
+} from './rideReportSchema';
 
+export { MAX_RIDE_REPORTS, RIDE_REPORT_SCHEMA_VERSION, isValidRideReport, sanitizeRideReports };
 export const RIDE_REPORTS_STORAGE_KEY = 'gtrain-ride-reports';
-export const MAX_RIDE_REPORTS = 20;
 
 export type RideDecisionKind = 'intro' | 'mask' | 'doors' | 'restraint' | 'trial' | 'exit';
 
@@ -240,15 +246,26 @@ export function formatTimestamp(epochMs: number): string {
   }
 }
 
+function safeFinite(n: number, fallback = 0): number {
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function safeNonNeg(n: number, fallback = 0): number {
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
 export function buildRideReport(input: RideReportBuildInput): RideReport {
-  const completedAt = input.completedAt ?? Date.now();
+  const completedAt = safeNonNeg(input.completedAt ?? Date.now(), Date.now());
+  const durationSec = safeNonNeg(Number(safeFinite(input.durationSec, 0).toFixed(1)), 0);
+  const startSan = Math.round(safeFinite(input.startSanity, 100));
+  const finalSan = Math.round(safeFinite(input.finalSanity, startSan));
   const progression = input.sanSamples.map((s) => ({
-    stop: s.stop,
-    san: Math.round(s.san),
-    lo: s.lo,
-    hi: s.hi,
+    stop: safeFinite(s.stop, 0),
+    san: Math.round(safeFinite(s.san, 0)),
+    lo: safeFinite(s.lo, 0),
+    hi: safeFinite(s.hi, 100),
   }));
-  const sanValues = [Math.round(input.startSanity), Math.round(input.finalSanity), ...progression.map((p) => p.san)];
+  const sanValues = [startSan, finalSan, ...progression.map((p) => p.san)];
   const minSan = Math.min(...sanValues);
   const maxSan = Math.max(...sanValues);
 
@@ -281,14 +298,14 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
   }));
 
   return {
-    version: 1,
-    id: `ride_${completedAt}_${Math.round(input.durationSec * 10)}`,
+    version: RIDE_REPORT_SCHEMA_VERSION,
+    id: `ride_${completedAt}_${Math.round(durationSec * 10)}`,
     completedAt,
     routeId: input.routeId,
     routeName: input.routeName,
     origin: input.origin,
     terminus: input.terminus,
-    durationSec: Math.max(0, Number(input.durationSec.toFixed(1))),
+    durationSec,
     endingId: input.endingId,
     endingBadge: input.endingBadge,
     endingTitle: input.endingTitle,
@@ -296,29 +313,29 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
     nightmare: input.nightmare,
     filed: input.filed,
     sanity: {
-      start: Math.round(input.startSanity),
-      final: Math.round(input.finalSanity),
+      start: startSan,
+      final: finalSan,
       min: minSan,
       max: maxSan,
-      retainedPct: input.sanityRetainedPct,
-      band: [input.finalBand[0], input.finalBand[1]],
+      retainedPct: safeFinite(input.sanityRetainedPct, 0),
+      band: [safeFinite(input.finalBand[0], 0), safeFinite(input.finalBand[1], 100)],
       progression,
     },
     suspicion: {
-      final: Math.round(input.finalSuspicion),
-      peak: Math.round(input.peakSuspicion),
-      interventions: input.interventions,
+      final: Math.round(safeNonNeg(input.finalSuspicion, 0)),
+      peak: Math.round(safeNonNeg(input.peakSuspicion, 0)),
+      interventions: safeNonNeg(input.interventions, 0),
       events: input.susLog.map((l) => ({
-        stop: l.stop,
-        delta: l.n,
+        stop: safeFinite(l.stop, 0),
+        delta: safeFinite(l.n, 0),
         reason: l.reason,
-        t: Number(l.t.toFixed(2)),
+        t: safeNonNeg(Number(safeFinite(l.t, 0).toFixed(2)), 0),
       })),
     },
     anomalies: {
-      caught: input.acc.correct,
-      missed: input.acc.miss,
-      falseFlags: input.acc.fp,
+      caught: safeNonNeg(input.acc.correct, 0),
+      missed: safeNonNeg(input.acc.miss, 0),
+      falseFlags: safeNonNeg(input.acc.fp, 0),
       detected,
       missedList,
     },
@@ -330,8 +347,8 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
     },
     trials: input.trials.map((tr) => ({ ...tr })),
     evidence: {
-      polaroidsTaken: input.polaroidsTaken,
-      polaroidsWithAnomaly: input.polaroidsWithAnomaly,
+      polaroidsTaken: safeNonNeg(input.polaroidsTaken, 0),
+      polaroidsWithAnomaly: safeNonNeg(input.polaroidsWithAnomaly, 0),
       evpTapesRecorded: input.evpTapeTitles.length,
       evpTapeTitles: [...input.evpTapeTitles],
     },
@@ -340,33 +357,11 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
       title: e.title,
       carLabel: e.carLabel,
       stop: e.stop,
-      t: Number(e.t.toFixed(2)),
+      t: safeNonNeg(Number(safeFinite(e.t, 0).toFixed(2)), 0),
     })),
     stops: stopsCopy,
     timeline,
   };
-}
-
-function isValidReport(raw: unknown): raw is RideReport {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
-  const r = raw as Record<string, unknown>;
-  return (
-    typeof r.id === 'string' &&
-    r.id.length > 0 &&
-    typeof r.completedAt === 'number' &&
-    (r.routeId === 'G' || r.routeId === 'L' || r.routeId === '7') &&
-    typeof r.endingId === 'string' &&
-    typeof r.endingTitle === 'string' &&
-    typeof r.durationSec === 'number' &&
-    !!r.sanity &&
-    typeof r.sanity === 'object' &&
-    !!r.suspicion &&
-    typeof r.suspicion === 'object' &&
-    !!r.anomalies &&
-    typeof r.anomalies === 'object' &&
-    Array.isArray(r.timeline) &&
-    Array.isArray(r.stops)
-  );
 }
 
 /**
@@ -375,20 +370,19 @@ function isValidReport(raw: unknown): raw is RideReport {
  */
 export function loadRideReports(): RideReport[] {
   const raw = safeReadJson<unknown>(RIDE_REPORTS_STORAGE_KEY, []);
-  if (!Array.isArray(raw)) return [];
-  return raw.filter(isValidReport).slice(0, MAX_RIDE_REPORTS);
+  return sanitizeRideReports(raw);
 }
 
 /**
  * Saves a completed Story Mode ride report into bounded archive storage (max 20 entries).
- * Skips persistence for off-record rides (practice, debug, Free Play).
+ * Skips persistence for off-record rides (practice, debug, Free Play) or malformed reports.
  */
 export function saveRideReport(
   report: RideReport,
   opts: { forceOffRecord?: boolean } = {}
 ): { saved: boolean; reports: RideReport[] } {
   const current = loadRideReports();
-  if (opts.forceOffRecord || offRecord() || !report.filed) {
+  if (opts.forceOffRecord || offRecord() || !report.filed || !isValidRideReport(report)) {
     return { saved: false, reports: current };
   }
   const deduped = [report, ...current.filter((r) => r.id !== report.id)].slice(0, MAX_RIDE_REPORTS);

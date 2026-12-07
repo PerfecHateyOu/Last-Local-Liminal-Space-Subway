@@ -12,6 +12,7 @@ export interface ActiveEchoView {
   echo: EchoDef;
   isNew: boolean;
   saved: boolean;
+  offRecord?: boolean;
   discoveredCount: number;
   totalCount: number;
 }
@@ -76,6 +77,8 @@ export const EchoModal: React.FC<EchoModalProps> = ({ active, onClose }) => {
             <BookmarkCheck className="w-3.5 h-3.5 text-g-deep shrink-0" aria-hidden="true" />
             {saved
               ? `Filed in Case Files (${discoveredCount}/${totalCount})`
+              : active.offRecord === false
+              ? 'Could not save to Case Files'
               : 'Off-record ride (not filed in Case Files)'}
           </span>
           <button

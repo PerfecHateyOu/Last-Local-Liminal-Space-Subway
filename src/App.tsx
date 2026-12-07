@@ -864,7 +864,7 @@ export default function App() {
         if (G.interactEcho() || G.interactSeat() || G.interactGangwayDoor()) {
           triggerUpdate();
         } else if (G.phase === 'ride' || G.phase === 'stop' || G.phase === 'intro') {
-          G.setHint('Look at an Echo, an empty seat, or a gangway door to interact.', 2.5);
+          G.setHint('Look at an empty seat to sit, or walk to the end to open a gangway door.', 2.5);
         }
         return;
       }

@@ -333,14 +333,17 @@ export function recordEchoDiscovery(
     return { valid: true, isNew, saved: false, archive };
   }
   const now = meta.now ?? Date.now();
-  archive[id] = {
-    first: existing?.first ?? now,
-    count: (existing?.count ?? 0) + 1,
-    routeId: meta.routeId ?? existing?.routeId,
-    stopName: meta.stopName ?? existing?.stopName,
+  const nextArchive: EchoArchive = {
+    ...archive,
+    [id]: {
+      first: existing?.first ?? now,
+      count: (existing?.count ?? 0) + 1,
+      routeId: meta.routeId ?? existing?.routeId,
+      stopName: meta.stopName ?? existing?.stopName,
+    },
   };
-  const writeRes = safeWriteJson(ECHOES_STORAGE_KEY, archive);
-  return { valid: true, isNew, saved: writeRes.ok, archive };
+  const writeRes = safeWriteJson(ECHOES_STORAGE_KEY, nextArchive);
+  return { valid: true, isNew, saved: writeRes.ok, archive: writeRes.ok ? nextArchive : archive };
 }
 
 /**

@@ -14,7 +14,7 @@ import {
   recordEchoDiscovery,
 } from '../../src/game/echoes';
 import { practice } from '../../src/game/practice';
-import { resetSaveManagerStateForTests } from '../../src/game/saveManager';
+import { ensureSaveCompatibility, resetSaveManagerStateForTests, SAVE_META_KEY, SAVE_SCHEMA_VERSION } from '../../src/game/saveManager';
 
 describe('Phase 1 — Echoes discovery, persistence, and 3D prop budget', () => {
   beforeEach(() => {
@@ -116,6 +116,30 @@ describe('Phase 1 — Echoes discovery, persistence, and 3D prop budget', () => 
     const loaded = loadEchoArchive();
     expect(Object.keys(loaded)).toEqual(['expired_transfer']);
     expect(loaded.expired_transfer.stopName).toBe('Clinton–Washington Avs');
+  });
+
+  test('does not report an Echo as archived when storage persistence fails, and retries cleanly when storage recovers', () => {
+    // Enter read-only safe mode to simulate failed archive persistence
+    localStorage.setItem(
+      SAVE_META_KEY,
+      JSON.stringify({ version: SAVE_SCHEMA_VERSION + 1, status: 'ready', migratedAt: 1800000000000 })
+    );
+    ensureSaveCompatibility();
+
+    const failed = recordEchoDiscovery('expired_transfer', { routeId: 'G', stopName: 'Fulton St' });
+    expect(failed.valid).toBe(true);
+    expect(failed.saved).toBe(false);
+    expect(countDiscoveredEchoes(failed.archive)).toBe(0);
+    expect(loadEchoArchive()).toEqual({});
+
+    // Storage recovers -> retry persists cleanly
+    localStorage.removeItem(SAVE_META_KEY);
+    resetSaveManagerStateForTests();
+    const retried = recordEchoDiscovery('expired_transfer', { routeId: 'G', stopName: 'Fulton St' });
+    expect(retried.valid).toBe(true);
+    expect(retried.saved).toBe(true);
+    expect(countDiscoveredEchoes(retried.archive)).toBe(1);
+    expect(loadEchoArchive().expired_transfer.count).toBe(1);
   });
 
   test('builds lightweight 3D world props across Cars A, B, and C with zero PointLights and clean disposal', () => {

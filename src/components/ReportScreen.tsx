@@ -17,7 +17,7 @@ import { resolveEnding, endingSummary, endingText, loadEndingsArchive, ENDINGS, 
 import { routeText } from '../game/routeText';
 import { CaseFilesModal } from './CaseFilesModal';
 import { RideReportDetails } from './RideReportDetails';
-import { formatDuration } from '../game/rideReports';
+import { formatDuration, isValidRideReport } from '../game/rideReports';
 import { StatusChip } from '../ui/StatusChip';
 
 interface ReportScreenProps {
@@ -40,6 +40,7 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
   const endingNarrative = endingText(endingDef).narrative;
   const rt = routeText();
   const endingBadge = endingDef.badge;
+  const validRideReport = G.lastRideReport && isValidRideReport(G.lastRideReport) ? G.lastRideReport : null;
 
   const endingsArchive = loadEndingsArchive();
   const documentedEndingsCount = ENDING_IDS.filter((id) => !!endingsArchive[id]).length;
@@ -96,7 +97,7 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
                 {G.isPractice
                   ? `${rt.line} train to ${rt.terminusSign}. Practice run from Chapter ${CHAPTERS[practice.chapter - 1].numeral.split(' ')[1]}.`
                   : `${rt.line} train, ${rt.origin} to ${rt.terminusSign}. Ride #${runs.length}.`}
-                {G.lastRideReport ? ` · Duration ${formatDuration(G.lastRideReport.durationSec)}` : ''}
+                {validRideReport ? ` · Duration ${formatDuration(validRideReport.durationSec)}` : ''}
               </p>
             </div>
             <div className="text-right hidden sm:block">
@@ -231,12 +232,12 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
           </dl>
 
           {/* Dedicated Post-Ride Summary, Progression, Decisions, Echoes & Expandable Timeline */}
-          {G.lastRideReport && (
+          {validRideReport && (
             <section aria-labelledby="journey-summary-h" className="mt-5 border-t-2 border-paper-ink pt-3">
               <h3 id="journey-summary-h" className="mb-2.5 font-black text-xs sm:text-sm uppercase tracking-wide">
                 Journey Summary &amp; Chronological Record
               </h3>
-              <RideReportDetails report={G.lastRideReport} />
+              <RideReportDetails report={validRideReport} />
             </section>
           )}
 
