@@ -53,16 +53,32 @@ test.describe('screen shake', () => {
     expect(r.High.maxZoom).toBeLessThan(1.02);
   });
 
-  test('Reduced: no screen shake, only the gentle bob', async ({ page, game }) => {
-    await page.evaluate(() => (window as any).__S.set({ screenEffects: 'reduced' }));
-    const r = await game(`${SAMPLE} ${NEAR_BRAKE} let maxShake = 0, maxBob = 0;
+  test('Reduced: disables both screen shake and head-bob while preserving slider values (Full + cameraShake 0 keeps gentle bob)', async ({
+    page,
+    game,
+  }) => {
+    await page.evaluate(() => (window as any).__S.set({ screenEffects: 'reduced', cameraShake: 0.5, headBob: 0.8 }));
+    const reduced = await game(`${SAMPLE} ${NEAR_BRAKE} let maxShake = 0, maxBob = 0;
       for (let t = 0; t < 4; t += 0.0166) { G.san = 5; advance(0.0166, 0.0166); const k = G.screenShake;
         maxShake = Math.max(maxShake, Math.abs(k.x), Math.abs(k.y), Math.abs(k.rot)); maxBob = Math.max(maxBob, Math.abs(G.camera.position.y - G.eyePos.y)); }
-      G.ts = G.segLen(G.seg) - 5.5; const cover = await sampleCover(1200); return { maxShake, bobCm: maxBob * 100, ...cover };`);
-    expect(r.maxShake).toBeLessThan(0.01);
-    expect(r.shaking).toBe(0); // no CSS transform at all
-    expect(r.bobCm).toBeGreaterThan(0.1); // the ride still sways a little
-    expect(r.bobCm).toBeLessThan(1);
+      G.ts = G.segLen(G.seg) - 5.5; const cover = await sampleCover(1200);
+      const saved = window.__S.get();
+      return { maxShake, bobCm: maxBob * 100, savedShake: saved.cameraShake, savedBob: saved.headBob, ...cover };`);
+    expect(reduced.maxShake).toBeLessThan(0.01);
+    expect(reduced.shaking).toBe(0); // no CSS transform at all
+    expect(reduced.bobCm).toBeLessThan(0.01); // Reduced disables head-bob & sway completely (effectiveBobScale() === 0)
+    expect(reduced.savedShake).toBeCloseTo(0.5, 5);
+    expect(reduced.savedBob).toBeCloseTo(0.8, 5);
+
+    // Independent sliders under Full: cameraShake 0 disables shake while headBob 1 retains the gentle ride sway
+    await page.evaluate(() => (window as any).__S.set({ screenEffects: 'full', cameraShake: 0, headBob: 1 }));
+    const bobOnly = await game(`${NEAR_BRAKE} let maxShake = 0, maxBob = 0;
+      for (let t = 0; t < 4; t += 0.0166) { G.san = 5; advance(0.0166, 0.0166); const k = G.screenShake;
+        maxShake = Math.max(maxShake, Math.abs(k.x), Math.abs(k.y), Math.abs(k.rot)); maxBob = Math.max(maxBob, Math.abs(G.camera.position.y - G.eyePos.y)); }
+      return { maxShake, bobCm: maxBob * 100 };`);
+    expect(bobOnly.maxShake).toBeLessThan(0.01);
+    expect(bobOnly.bobCm).toBeGreaterThan(0.1);
+    expect(bobOnly.bobCm).toBeLessThan(1);
   });
 
   test('pausing clears the shake', async ({ page, game }) => {
