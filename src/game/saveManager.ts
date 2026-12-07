@@ -24,6 +24,8 @@ export const LEGACY_DATA_KEYS = [
   'courtSq_endingsArchive',
   'gtrain-polaroids',
   'gtrain-achievements',
+  'gtrain-echoes',
+  'gtrain-ride-reports',
   'gtrain-settings',
 ] as const;
 

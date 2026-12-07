@@ -169,6 +169,17 @@ export function takePolaroidPhoto(G: GameEngine) {
   );
   if (!photo) return null;
   G.nextShotAt = G.GT + SHUTTER_COOLDOWN;
+  if (!G.freePlay) {
+    const carLabel = G.currentCarIndex === 0 ? 'Car A' : G.currentCarIndex === 2 ? 'Car C' : 'Car B';
+    G.rideCollector.addEvent({
+      kind: 'evidence',
+      t: G.GT,
+      stop: seg ? `${seg.stop}${seg.b ? 'b' : ''}` : String(G.bandStop),
+      title: 'Polaroid taken',
+      detail: `Captured in ${carLabel} near ${stationName}`,
+      tone: 'neutral',
+    });
+  }
 
   passengerBehavior.handleCameraFlash(
     G.carBuilder.getAllPassengers(),

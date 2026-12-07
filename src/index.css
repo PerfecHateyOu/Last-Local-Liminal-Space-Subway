@@ -45,10 +45,10 @@
   --color-film-2: #d9d1bd;
   --color-film-ink: #15130f;
 
-  /* Small type (labels, kickers, chips) */
-  --text-2xs: 11px;
-  --text-3xs: 10px;
-  --text-4xs: 9px;
+  /* Small type (labels, kickers, chips) — scales with --ui-scale */
+  --text-2xs: calc(11px * var(--ui-scale, 1));
+  --text-3xs: calc(10px * var(--ui-scale, 1));
+  --text-4xs: calc(9px * var(--ui-scale, 1));
 }
 
 /* Layout by input and shape, not by guessing from the width:
@@ -198,7 +198,63 @@
 
 :root {
   --vig: 0.55;
+  --ui-scale: 1;
+  font-size: calc(100% * var(--ui-scale, 1));
   font-family: var(--font-sans);
+}
+
+/* Color Vision Accessibility Modes (Okabe-Ito inspired CVD-safe semantic palettes) */
+:root[data-colormode='protanopia'],
+:root[data-colormode='deuteranopia'] {
+  --color-g-line: #56b4e9;
+  --color-g-line-hi: #7ecbf5;
+  --color-g-line-ink: #07131c;
+  --color-g-deep: #005b8f;
+  --color-warn: #f0b84a;
+  --color-warn-hi: #ffd166;
+  --color-bad: #d55e00;
+  --color-bad-hi: #ff8c38;
+  --color-bad-pale: #ffc399;
+  --color-paper-red: #a84300;
+}
+
+:root[data-colormode='tritanopia'] {
+  --color-g-line: #38c4b8;
+  --color-g-line-hi: #64dcd1;
+  --color-g-line-ink: #061817;
+  --color-g-deep: #13635c;
+  --color-warn: #f08cae;
+  --color-warn-hi: #ffadc8;
+  --color-bad: #d6384c;
+  --color-bad-hi: #ff6b7d;
+  --color-bad-pale: #ffb3bc;
+  --color-paper-red: #a31f34;
+}
+
+/* High-Contrast Accessibility Mode (WCAG AAA-oriented surfaces, borders, and focus rings) */
+:root[data-contrast='high'] {
+  --color-tunnel: #000000;
+  --color-ink: #000000;
+  --color-panel: #000000;
+  --color-cream: #ffffff;
+  --color-dim: #e4dfd0;
+  --color-faint: #d4cebe;
+  --color-paper: #fcfaf2;
+  --color-paper-2: #eee9d8;
+  --color-paper-line: #635f52;
+  --color-paper-ink: #0a0b08;
+  --color-paper-dim: #2b2d26;
+  --color-paper-mute: #2b2d26;
+  --color-paper-faint: #575447;
+}
+
+:root[data-contrast='high'] :where(button, a[href], select, input, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--color-warn-hi);
+  outline-offset: 2px;
+}
+
+:root[data-contrast='high'] .overlay-panel {
+  border-width: 2px;
 }
 
 body {
@@ -412,7 +468,8 @@ body {
 :root[data-effects='reduced'] .transit-sign-header,
 :root[data-effects='reduced'] .transit-sign-amber-header,
 :root[data-effects='reduced'] .animate-pulse,
-:root[data-effects='reduced'] .animate-ping {
+:root[data-effects='reduced'] .animate-ping,
+:root[data-effects='reduced'] .animate-bounce {
   animation: none;
 }
 

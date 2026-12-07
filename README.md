@@ -88,7 +88,9 @@ On Android phones, the train arrives at each stop with a soft vibration for ever
 
 The ride is told in three chapters, announced by a rollsign as each one begins. At Court Square you choose your way out. How the ride ends depends on how you rode it (your composure, your sanity, what you caught, how you got through the restraint, and what's on your tapes), and the report keeps a case file of the endings you've reached. One ending puts you back where you started; its report offers **Get back on** instead of Ride Again.
 
-A run takes about 10 minutes and ends with a travel report scoring sanity retained, mask integrity, and anomaly accuracy, plus a Psychological Log: a case file of the 13 anomaly types that fills in across rides.
+A run takes about 10 minutes and ends with a travel report scoring sanity retained, mask integrity, and anomaly accuracy, plus a Psychological Log (a case file of the 13 anomaly types), an expandable chronological journey timeline, recorded player decisions, Polaroid and EVP statistics, and Echoes discovered along the ride. Completed Story Mode ride reports are archived in **Case Files → Reports** (up to 20 rides, newest first) so you can review previous journeys.
+
+**Echoes (optional environmental discoveries):** 13 grounded objects, notes, maintenance tags, and passenger memories are scattered across Cars A, B, and C. Look at one nearby and press `E`, click it, or tap **Examine** to read it and file it in **Case Files → Echoes**. Echoes are strictly optional and non-scorable: they never change sanity, suspicion, anomaly scoring, or endings.
 
 **Nightmare mode** unlocks after your first finished ride (any ending): tick it on the start screen. Same ride, harder: a faster train and shorter gaps between stations, single ceiling tubes that flicker mid-ride (never the whole car, never on the approach, and not with Reduced screen effects), parents who look your way more often and for longer, and faster sanity loss within each stop's limits. The report marks Nightmare rides. Tuning lives in `NIGHTMARE` in `src/constants.ts`.
 
@@ -104,7 +106,7 @@ The music steps back for the doors at each stop, nearly vanishes under PA announ
 
 **Full screen:** boarding the train goes full screen (where the browser allows it; turn it off in Settings). Leave with Esc or the pause menu, which pauses the ride. On wide screens there's also a full-screen button in the top bar. iPhones don't let web pages go full screen: tap Share, then **Add to Home Screen**, and the game opens full screen from there.
 
-**Settings** (from the start screen or the pause menu): look speed, invert vertical look, game and music volume, screen effects (match your device's reduced-motion setting, always on, or reduced), full screen when boarding, vibration, and erasing saved progress. Settings are saved on the device.
+**Settings** (from the start screen or the pause menu): look speed, invert vertical look, raw mouse, smooth walking, remappable keyboard bindings, independent game and music volume, **Accessibility** (Protanopia / Deuteranopia / Tritanopia color-vision support, adjustable UI text scaling, High-Contrast interface, Screen effects reduced motion/flashing, independent train camera shake & head-bob sliders, optional interaction aim assistance, Hold vs. Toggle mode for Flag/Restraint/EVP, Normal/Large/Extra Large subtitles, subtitle backdrop, visual audio cues, and an independent **Reset accessibility defaults** button), graphics quality, full screen when boarding, vibration, JSON save backup export/import, and erasing saved progress. Settings are saved on the device.
 
 ### Controls
 
@@ -112,7 +114,7 @@ The music steps back for the doors at each stop, nearly vanishes under PA announ
 |---|---|---|
 | Look | Mouse (click to capture), or arrow keys | Drag |
 | Walk between cars | WASD | WALK stick (bottom left) |
-| Open a gangway door | E or click it | Tap it |
+| Open a gangway door / sit / examine an Echo | E or click it | Tap the prompt |
 | Polaroid camera | C to raise, click / Space / Enter to shoot | Camera button, then the shutter |
 | Tape recorder (after Stop 6) | R to raise; [ ] or wheel to tune; hold Space to record | Recorder button; drag the tuning strip; hold REC |
 | Evidence log (Polaroids, tapes) | Tab | Evidence button |
@@ -182,6 +184,8 @@ The game loads custom 3D `.glb` / `.gltf` models for passengers, parents, and un
 | `src/game/routeText.ts` | Place names per route (first and last stop, streets, the bait stop) for endings, announcements, Trial signs and broadcasts |
 | `src/game/endings.ts` | Endings: the priority rules (`resolveEnding`, a pure function) and the endings archive |
 | `src/game/psychLog.ts` | Psychological Log: case-file entries for each anomaly type, kept across rides on the device |
+| `src/game/echoes.ts` | Modular Echoes subsystem: 13 optional environmental discoveries across Cars A, B, and C with deduplicated persistence |
+| `src/game/rideReports.ts` | Dedicated Post-Ride Report data model, real-event collector, chronological timeline builder, and bounded 20-ride archive |
 | `src/graphics/trestleBuilder.ts` | The Newtown Creek trestle: sky, skyline, rain and steel for the open-air stretch between Greenpoint Av and Court Sq (G route, Critical) |
 | `src/graphics/glitchPass.ts` | Brief screen tearing and chromatic aberration, used for Critical anomalies and for decoy glitches at low sanity |
 | `src/settings.ts` | Player settings store (saved on the device) |

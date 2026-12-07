@@ -9,7 +9,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { evp, EVP_MIN_KHZ, EVP_MAX_KHZ, transcriptOf } from '../game/evpManager';
-import { settings } from '../settings';
+import { settings, useSettings } from '../settings';
 import { GameEngine } from '../game/gameState';
 
 const SPAN = EVP_MAX_KHZ - EVP_MIN_KHZ;
@@ -28,6 +28,8 @@ const Reel: React.FC<{ spinning: boolean }> = ({ spinning }) => (
 export const EvpRecorder: React.FC<{ engine: GameEngine }> = ({ engine }) => {
   const stripRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number } | null>(null);
+  const { holdInteractionMode } = useSettings();
+  const toggleHold = holdInteractionMode === 'toggle';
   const reduced = settings.effectsReduced();
 
   // Brief "saved" note after a tape is recorded (kept on the recorder, so a save between renders
@@ -191,21 +193,45 @@ export const EvpRecorder: React.FC<{ engine: GameEngine }> = ({ engine }) => {
 
       <div className="mt-2 flex items-stretch gap-2">
         <button
+          type="button"
           onPointerDown={(e) => {
             e.preventDefault();
-            evp.setRecording(true);
+            if (toggleHold) {
+              evp.setRecording(!evp.recording);
+            } else {
+              evp.setRecording(true);
+            }
           }}
-          onPointerUp={() => evp.setRecording(false)}
-          onPointerCancel={() => evp.setRecording(false)}
-          onPointerLeave={() => evp.setRecording(false)}
+          onPointerUp={toggleHold ? undefined : () => evp.setRecording(false)}
+          onPointerCancel={toggleHold ? undefined : () => evp.setRecording(false)}
+          onPointerLeave={toggleHold ? undefined : () => evp.setRecording(false)}
           onContextMenu={(e) => e.preventDefault()}
+          aria-pressed={toggleHold ? evp.recording : undefined}
           className={`w-[86px] shrink-0 rounded border font-mono text-2xs font-bold tracking-wider touch-none ${
             evp.recording ? 'bg-red-600/80 border-red-400 text-white' : 'bg-black/40 border-[#5a2a24] text-bad-pale'
           }`}
         >
-          HOLD
-          <br />
-          TO REC
+          {toggleHold ? (
+            evp.recording ? (
+              <>
+                STOP
+                <br />
+                REC
+              </>
+            ) : (
+              <>
+                TAP
+                <br />
+                TO REC
+              </>
+            )
+          ) : (
+            <>
+              HOLD
+              <br />
+              TO REC
+            </>
+          )}
         </button>
         <p
           aria-live="polite"
@@ -216,7 +242,9 @@ export const EvpRecorder: React.FC<{ engine: GameEngine }> = ({ engine }) => {
         </p>
       </div>
       {!engine.isTouch && (
-        <p className="mt-1.5 font-mono text-4xs text-[#6d6450]">[ ] or wheel to tune · hold Space to record · R to lower</p>
+        <p className="mt-1.5 font-mono text-4xs text-[#6d6450]">
+          [ ] or wheel to tune · {toggleHold ? 'press Space to toggle record' : 'hold Space to record'} · R to lower
+        </p>
       )}
     </div>
   );

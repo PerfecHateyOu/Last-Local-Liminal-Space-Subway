@@ -201,6 +201,20 @@ export function onTrialPick(G: GameEngine, val: any) {
 export function exitTrial(G: GameEngine, clean: boolean) {
     const tr = G.trial!;
     G.trials.push({ stop: G.seg!.stop, depth: tr.depth, clean });
+    if (!G.freePlay) {
+      G.rideCollector.addDecision(
+        {
+          kind: 'trial',
+          stop: `${G.seg!.stop}${G.seg!.b ? 'b' : ''}`,
+          prompt: `False Stop Trial (${tr.stopName})`,
+          choice: `${tr.depth} ${tr.depth === 1 ? 'loop' : 'loops'} deep`,
+          outcome: clean ? 'Escaped cleanly back to the train' : 'Lost orientation and pulled back',
+          correct: clean,
+          t: G.GT,
+        },
+        { alsoTimeline: true, tone: clean ? 'warn' : 'bad' }
+      );
+    }
 
     G.sched(0.2, () => {
       G.trialBuilder.group.visible = false;

@@ -45,7 +45,7 @@ export interface ChoiceState {
   reshuffled?: boolean;
   gT: number;
   keyMap: number[];
-  onPick: (val: any, rt: number) => void;
+  onPick: (val: any, rt: number, pickedTxt?: string) => void;
 }
 
 export interface AnomalyDef {

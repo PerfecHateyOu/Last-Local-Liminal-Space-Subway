@@ -17,7 +17,11 @@ import { isSaveReadOnly, safeReadJson, safeWriteJson } from './game/saveManager'
 
 export type ScreenEffects = 'system' | 'full' | 'reduced';
 export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high';
-export type SubtitleSize = 'normal' | 'large';
+export type SubtitleSize = 'normal' | 'large' | 'xlarge';
+export type ColorVisionMode = 'none' | 'protanopia' | 'deuteranopia' | 'tritanopia';
+export type HoldInteractionMode = 'hold' | 'toggle';
+
+export const UI_TEXT_SCALE_RANGE = [0.9, 1.35] as const;
 
 export interface Settings {
   /** Multiplier on mouse and touch look speed. */
@@ -42,6 +46,16 @@ export interface Settings {
   subtitleBackdrop: boolean;
   /** Show diegetic text cues for door chimes, passing trains, brakes, and distant knocks. */
   visualAudioCues: boolean;
+  /** Color vision accessibility palette & 3D color-separation support. */
+  colorVisionMode: ColorVisionMode;
+  /** Adjustable UI text scale multiplier (0.9–1.35). */
+  uiTextScale: number;
+  /** High-contrast text, borders, and focus indicators across HUD and overlays. */
+  highContrast: boolean;
+  /** Gentle reticle aim assistance for interacting with Echoes, anomalies, and doors. */
+  aimAssist: boolean;
+  /** Hold vs toggle preference for flagging, restraint hold, and EVP recording. */
+  holdInteractionMode: HoldInteractionMode;
   /** Render resolution cap and decorative exterior prop density. Never affects anomalies or cues. */
   graphicsQuality: GraphicsQuality;
   /** Go full screen when boarding the train (where the browser allows it). */
@@ -65,17 +79,26 @@ export interface Settings {
 
 export const SENSITIVITY_RANGE = [0.4, 2.0] as const;
 
+export const ACCESSIBILITY_DEFAULTS = {
+  screenEffects: 'system' as ScreenEffects,
+  cameraShake: 1,
+  headBob: 1,
+  subtitleSize: 'normal' as SubtitleSize,
+  subtitleBackdrop: true,
+  visualAudioCues: false,
+  colorVisionMode: 'none' as ColorVisionMode,
+  uiTextScale: 1,
+  highContrast: false,
+  aimAssist: false,
+  holdInteractionMode: 'hold' as HoldInteractionMode,
+};
+
 export const DEFAULT_SETTINGS: Settings = {
   lookSensitivity: 1,
   invertY: false,
   gameVolume: 1,
   musicVolume: 1,
-  screenEffects: 'system',
-  cameraShake: 1,
-  headBob: 1,
-  subtitleSize: 'normal',
-  subtitleBackdrop: true,
-  visualAudioCues: false,
+  ...ACCESSIBILITY_DEFAULTS,
   graphicsQuality: 'auto',
   fullscreenOnBoard: true,
   startMuted: false,
@@ -96,6 +119,8 @@ export const PROGRESS_KEYS = [
   'courtSq_endingsArchive',
   'gtrain-polaroids',
   'gtrain-achievements',
+  'gtrain-echoes',
+  'gtrain-ride-reports',
 ];
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) =>
@@ -112,9 +137,18 @@ function sanitize(raw: any): Settings {
     screenEffects: ['system', 'full', 'reduced'].includes(raw.screenEffects) ? raw.screenEffects : d.screenEffects,
     cameraShake: clamp(raw.cameraShake, 0, 1, d.cameraShake),
     headBob: clamp(raw.headBob, 0, 1, d.headBob),
-    subtitleSize: raw.subtitleSize === 'large' || raw.subtitleSize === 'normal' ? raw.subtitleSize : d.subtitleSize,
+    subtitleSize: ['normal', 'large', 'xlarge'].includes(raw.subtitleSize) ? raw.subtitleSize : d.subtitleSize,
     subtitleBackdrop: typeof raw.subtitleBackdrop === 'boolean' ? raw.subtitleBackdrop : d.subtitleBackdrop,
     visualAudioCues: typeof raw.visualAudioCues === 'boolean' ? raw.visualAudioCues : d.visualAudioCues,
+    colorVisionMode: ['none', 'protanopia', 'deuteranopia', 'tritanopia'].includes(raw.colorVisionMode)
+      ? raw.colorVisionMode
+      : d.colorVisionMode,
+    uiTextScale: clamp(raw.uiTextScale, UI_TEXT_SCALE_RANGE[0], UI_TEXT_SCALE_RANGE[1], d.uiTextScale),
+    highContrast: typeof raw.highContrast === 'boolean' ? raw.highContrast : d.highContrast,
+    aimAssist: typeof raw.aimAssist === 'boolean' ? raw.aimAssist : d.aimAssist,
+    holdInteractionMode: raw.holdInteractionMode === 'toggle' || raw.holdInteractionMode === 'hold'
+      ? raw.holdInteractionMode
+      : d.holdInteractionMode,
     graphicsQuality: ['auto', 'low', 'medium', 'high'].includes(raw.graphicsQuality) ? raw.graphicsQuality : d.graphicsQuality,
     fullscreenOnBoard: typeof raw.fullscreenOnBoard === 'boolean' ? raw.fullscreenOnBoard : d.fullscreenOnBoard,
     startMuted: typeof raw.startMuted === 'boolean' ? raw.startMuted : d.startMuted,
@@ -173,6 +207,11 @@ class SettingsStore {
     this.set({ keyBindings: { ...DEFAULT_KEY_BINDINGS } });
   }
 
+  /** Resets only accessibility preferences without touching Controls, Audio, Display, or saved progress. */
+  public resetAccessibility() {
+    this.set({ ...ACCESSIBILITY_DEFAULTS });
+  }
+
   public subscribe = (fn: () => void) => {
     this.listeners.add(fn);
     return () => {
@@ -223,10 +262,17 @@ class SettingsStore {
 
 export const settings = new SettingsStore();
 
-// The page's CSS animations (sign flicker, pulsing lights) follow the in-game Screen effects
-// setting, not only the device's reduced-motion setting (see index.css).
+// The page's CSS animations, high-contrast palette, color-vision mode and UI text scale follow
+// the in-game settings immediately (see index.css).
 if (typeof document !== 'undefined') {
-  const mark = () => document.documentElement.setAttribute('data-effects', settings.effectsReduced() ? 'reduced' : 'full');
+  const mark = () => {
+    const root = document.documentElement;
+    const cur = settings.get();
+    root.setAttribute('data-effects', settings.effectsReduced() ? 'reduced' : 'full');
+    root.setAttribute('data-contrast', cur.highContrast ? 'high' : 'normal');
+    root.setAttribute('data-colormode', cur.colorVisionMode);
+    root.style.setProperty('--ui-scale', String(cur.uiTextScale));
+  };
   mark();
   settings.subscribe(mark);
 }
@@ -267,5 +313,7 @@ export function savedProgress(): string[] {
     ...n(count(read('gtrain-tapes')), 'tape', 'tapes'),
     ...n(count(read('gtrain-polaroids')), 'print', 'prints'),
     ...n(count(read('gtrain-achievements')), 'badge', 'badges'),
+    ...n(count(read('gtrain-echoes')), 'Echo', 'Echoes'),
+    ...n(count(read('gtrain-ride-reports')), 'ride report', 'ride reports'),
   ];
 }

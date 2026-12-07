@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import {
   ensureSaveCompatibility,
+  exportSaveBundle,
+  importSaveBundle,
   isSaveReadOnly,
   resetSaveManagerStateForTests,
   safeReadJson,
@@ -168,5 +170,35 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(result.readOnly).toBe(false);
     expect(safeReadJson<any>(SAVE_META_KEY, null, store)?.status).toBe('ready');
     expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, store).civilian_extraction.count).toBe(2);
+  });
+
+  it('preserves and round-trips Echoes and Post-Ride Reports in backup bundles while staying backward compatible with legacy saves', () => {
+    const store = new MemoryStorage();
+    seedLegacyFixture(store);
+    // Legacy save without gtrain-echoes or gtrain-ride-reports migrates cleanly
+    const legacyCompat = ensureSaveCompatibility(store, 1710000000000);
+    expect(legacyCompat.status).toBe('migrated');
+    expect(legacyCompat.corruptKeys).toEqual([]);
+
+    // Add Echoes and Ride Reports, export backup, and restore into a fresh store
+    store.data.set(
+      'gtrain-echoes',
+      JSON.stringify({ expired_transfer: { first: 1710000001000, count: 1, routeId: 'G', stopName: 'Fulton St' } })
+    );
+    store.data.set(
+      'gtrain-ride-reports',
+      JSON.stringify([{ version: 1, id: 'ride_1', completedAt: 1710000002000, routeId: 'G', endingId: 'dawn_horizon', endingTitle: 'Dawn Horizon', durationSec: 200 }])
+    );
+
+    const bundle = exportSaveBundle(store, 1710000003000);
+    expect(bundle.data['gtrain-echoes']).toBeDefined();
+    expect(bundle.data['gtrain-ride-reports']).toBeDefined();
+
+    const freshStore = new MemoryStorage();
+    const imported = importSaveBundle(JSON.stringify(bundle), freshStore, 1710000004000);
+    expect(imported.ok).toBe(true);
+    expect(safeReadJson<Record<string, any>>('gtrain-echoes', {}, freshStore).expired_transfer.count).toBe(1);
+    expect(safeReadJson<any[]>('gtrain-ride-reports', [], freshStore)).toHaveLength(1);
+    expect(safeReadJson<Record<string, any>>('gtrain-psychlog', {}, freshStore).adswap.caught).toBe(2);
   });
 });

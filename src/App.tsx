@@ -7,7 +7,10 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { GameEngine } from './game/gameState';
 import { audioEngine } from './audio/audioEngine';
-import { settings } from './settings';
+import { settings, useSettings } from './settings';
+import { ECHOES, loadEchoArchive } from './game/echoes';
+import { loadRideReports } from './game/rideReports';
+import { EchoModal } from './components/EchoModal';
 import { practice } from './game/practice';
 import { pointerLock } from './input/pointerLock';
 import { syncPaSeen } from './ui/paBoardModel';
@@ -66,7 +69,7 @@ const HUD_IDLE_S = 6;
  * (index.css, .hud-dim), which suits the empty car.
  */
 function hudIdle(G: GameEngine, quietFor: number, paBoardOpen = false): boolean {
-  if (G.paused || G.phase === 'menu' || G.phase === 'end' || G.cutsceneActive) return false;
+  if (G.paused || G.phase === 'menu' || G.phase === 'end' || G.cutsceneActive || G.activeEcho) return false;
   if (quietFor < HUD_IDLE_S || hudNeedsLiveRefresh(G, paBoardOpen)) return false;
   return !G.subHtml && !G.paText && !G.tutorial && !polaroidManager.isViewfinderOpen && !polaroidManager.isAlbumOpen;
 }
@@ -347,7 +350,7 @@ export default function App() {
     // Test builds only (vite build --mode test): expose internals to the Playwright suite.
     // MODE is replaced at build time, so production bundles don't contain this.
     if (import.meta.env.MODE === 'test') {
-      Object.assign(window, { __G: engine, __A: audioEngine, __S: settings, __R: { renderer, scene, camera, glitchPass }, __shakeCoverScale: shakeCoverScale, __P: polaroidManager, __RT: routeManager, __EVP: evp, __END: { resolveEnding, ENDINGS }, __PB: passengerBehavior, __PL: pointerLock, __M: modelLoader });
+      Object.assign(window, { __G: engine, __A: audioEngine, __S: settings, __R: { renderer, scene, camera, glitchPass }, __shakeCoverScale: shakeCoverScale, __P: polaroidManager, __RT: routeManager, __EVP: evp, __END: { resolveEnding, ENDINGS }, __PB: passengerBehavior, __PL: pointerLock, __M: modelLoader, __E: { ECHOES, loadEchoArchive, loadRideReports } });
     }
 
     // Live drag-and-drop support for Blender .glb / .gltf models
@@ -515,6 +518,14 @@ export default function App() {
         return;
       }
 
+      // Optional Echo click interaction (grounded environmental storytelling)
+      if (G.echoInView && !G.activeEcho && e.button === 0) {
+        if (G.interactEcho()) {
+          triggerUpdate();
+          return;
+        }
+      }
+
       // Gangway door click interaction
       if (G.nearGangwayDoor || G.gazeTid?.startsWith('gangway:')) {
         if (G.interactGangwayDoor()) {
@@ -641,12 +652,12 @@ export default function App() {
     };
   }, []);
 
-  // The evidence log and the PA board can open mid-ride. The ride keeps going behind them, so
-  // either one frees a captured mouse (without pausing). The mouse is captured again only once
-  // both are closed — closing one must not lock the pointer while the other is still up.
-  // The route selector frees the mouse itself and does not recapture on close.
+  // The evidence log, PA board, and Echo inspection card can open mid-ride. The ride keeps going
+  // behind them, so any one frees a captured mouse (without pausing). The mouse is captured again
+  // only once all of them are closed.
   const albumOpen = polaroidManager.isAlbumOpen;
-  const rideOverlay = albumOpen || paBoardOpen;
+  const activeEchoOpen = !!engineRef.current?.activeEcho;
+  const rideOverlay = albumOpen || paBoardOpen || activeEchoOpen;
   const overlayFreedLockRef = useRef(false);
   useEffect(() => {
     if (rideOverlay && pointerLock.isLocked) {
@@ -687,6 +698,18 @@ export default function App() {
           setRouteSelectorOpen(false);
         }
         if (!matchesAction(e.code, 'mute', kb)) return;
+      }
+
+      // Echo inspection card open mid-ride: Esc closes it via Overlay, interact key closes it too,
+      // and ride shortcuts stay quiet while reading.
+      if (G.activeEcho && G.phase !== 'menu' && G.phase !== 'end') {
+        if (matchesAction(e.code, 'interact', kb) && !e.repeat) {
+          e.preventDefault();
+          G.closeEcho();
+          triggerUpdate();
+          return;
+        }
+        if (!matchesAction(e.code, 'mute', kb) && e.code !== 'KeyP') return;
       }
 
       // The evidence log can be open mid-ride too; while it is, ride shortcuts (camera, recorder,
@@ -777,7 +800,13 @@ export default function App() {
         }
         if (e.code === 'Space') {
           e.preventDefault();
-          if (!e.repeat) evp.setRecording(true);
+          if (!e.repeat) {
+            if (settings.get().holdInteractionMode === 'toggle') {
+              evp.setRecording(!evp.recording);
+            } else {
+              evp.setRecording(true);
+            }
+          }
           return;
         }
       }
@@ -828,14 +857,14 @@ export default function App() {
         return;
       }
 
-      // Interact with the seat or a gangway door.
+      // Interact with an Echo, seat, or gangway door.
       if (matchesAction(e.code, 'interact', kb)) {
         e.preventDefault();
         if (e.repeat) return;
-        if (G.interactSeat() || G.interactGangwayDoor()) {
+        if (G.interactEcho() || G.interactSeat() || G.interactGangwayDoor()) {
           triggerUpdate();
         } else if (G.phase === 'ride' || G.phase === 'stop' || G.phase === 'intro') {
-          G.setHint('Look at an empty seat to sit, or walk to the end to open a gangway door.', 2.5);
+          G.setHint('Look at an Echo, an empty seat, or a gangway door to interact.', 2.5);
         }
         return;
       }
@@ -887,11 +916,15 @@ export default function App() {
         return;
       }
 
-      // Flagging / Restraint holding
+      // Flagging / Restraint holding (supports both Hold and Toggle accessibility modes)
       if ((matchesAction(e.code, 'flag', kb) || e.code === 'Space') && !e.repeat && !G.freePlay) {
         if (e.code === 'Space' && !G.restraint) return;
         e.preventDefault();
-        G.flagHeld = true;
+        if (settings.get().holdInteractionMode === 'toggle') {
+          G.flagHeld = !G.flagHeld;
+        } else {
+          G.flagHeld = true;
+        }
         triggerUpdate();
       }
 
@@ -925,10 +958,12 @@ export default function App() {
         G.setMoveInput(fwd, right);
       }
 
-      if (e.code === 'Space' && evp.recording) evp.setRecording(false);
-      if (matchesAction(e.code, 'flag', kb) || e.code === 'Space') {
-        G.flagHeld = false;
-        triggerUpdate();
+      if (settings.get().holdInteractionMode !== 'toggle') {
+        if (e.code === 'Space' && evp.recording) evp.setRecording(false);
+        if (matchesAction(e.code, 'flag', kb) || e.code === 'Space') {
+          G.flagHeld = false;
+          triggerUpdate();
+        }
       }
     };
 
@@ -1028,12 +1063,17 @@ export default function App() {
   const handleFlagDown = () => {
     const G = engineRef.current;
     if (G && !G.paused && !G.freePlay) {
-      G.flagHeld = true;
+      if (settings.get().holdInteractionMode === 'toggle') {
+        G.flagHeld = !G.flagHeld;
+      } else {
+        G.flagHeld = true;
+      }
       triggerUpdate();
     }
   };
 
   const handleFlagUp = () => {
+    if (settings.get().holdInteractionMode === 'toggle') return;
     const G = engineRef.current;
     if (G) {
       G.flagHeld = false;
@@ -1082,6 +1122,22 @@ export default function App() {
     }
   };
 
+  const { colorVisionMode } = useSettings();
+  const cvdStageFilter: Record<string, string> = {
+    none: '',
+    // Lightweight native CSS color separation (zero SVG pixel readback, safe on low-power GPUs)
+    protanopia: 'hue-rotate(-14deg) saturate(1.18) contrast(1.06)',
+    deuteranopia: 'hue-rotate(16deg) saturate(1.16) contrast(1.06)',
+    tritanopia: 'hue-rotate(-24deg) saturate(1.14) contrast(1.05)',
+  };
+  const stageFilter = (() => {
+    const parts: string[] = [];
+    if (tierStyle.filter && tierStyle.filter !== 'none') parts.push(tierStyle.filter);
+    const cvd = cvdStageFilter[colorVisionMode];
+    if (cvd) parts.push(cvd);
+    return parts.length ? parts.join(' ') : 'none';
+  })();
+
   const cutscene = engineRef.current?.cutscene;
 
   return (
@@ -1090,7 +1146,7 @@ export default function App() {
       <div
         ref={containerRef}
         className="absolute -inset-2 z-0 touch-none will-change-transform"
-        style={{ filter: tierStyle.filter, transition: 'filter 2s ease' }}
+        style={{ filter: stageFilter, transition: 'filter 2s ease' }}
       />
 
       {/* Atmospheric Vignette Filter */}
@@ -1204,6 +1260,17 @@ export default function App() {
           }}
           onSkip={() => {
             engineRef.current?.finishTutorial(true);
+            triggerUpdate();
+          }}
+        />
+      )}
+
+      {/* Echo Environmental Discovery Inspection Card */}
+      {engineRef.current?.activeEcho && phase !== 'menu' && phase !== 'end' && !paused && (
+        <EchoModal
+          active={engineRef.current.activeEcho}
+          onClose={() => {
+            engineRef.current?.closeEcho();
             triggerUpdate();
           }}
         />

@@ -48,7 +48,20 @@ import { shuffle } from './shuffle';
 import { PassingTrain } from '../graphics/passingTrain';
 import { routeManager } from './routeManager';
 import { routeText, fillRoute } from './routeText';
-import { resolveEnding, endingSummary, recordEndingToArchive, EndingDefinition, ExitChoice } from './endings';
+import { resolveEnding, endingSummary, endingText, recordEndingToArchive, EndingDefinition, ExitChoice } from './endings';
+import {
+  ECHOES,
+  ECHO_BY_ID,
+  ECHO_INTERACT_DIST,
+  RideEchoTracker,
+  countDiscoveredEchoes,
+  echoIdFromTid,
+  echoTidOf,
+  isEchoTid,
+  recordEchoDiscovery,
+  type EchoDef,
+} from './echoes';
+import { buildRideReport, RideEventCollector, saveRideReport, type RideReport } from './rideReports';
 import { unlockAchievement } from './achievements';
 import { setMaterialColor } from '../graphics/modelLoader';
 import { pushOutOfCircles, PERSON_KEEP_OUT, type KeepOutCircle } from './personKeepOut';
@@ -387,6 +400,23 @@ export class GameEngine {
   /** This ride began with "Get back on" after The Eternal Commute. */
   public looped: boolean = false;
   public resolvedEnding: EndingDefinition | null = null;
+  /** Optional environmental discoveries (Echoes) found during the current ride. */
+  public readonly rideEchoes = new RideEchoTracker();
+  /** Echo currently under the reticle and within inspection reach. */
+  public echoInView: EchoDef | null = null;
+  /** Currently open Echo inspection card, if any. */
+  public activeEcho: {
+    echo: EchoDef;
+    isNew: boolean;
+    saved: boolean;
+    discoveredCount: number;
+    totalCount: number;
+  } | null = null;
+  /** Actual recorded decisions and chronological journey events for Story Mode Post-Ride Reports. */
+  public readonly rideCollector = new RideEventCollector();
+  /** Dedicated Post-Ride Report snapshot generated at the end of a Story Mode run. */
+  public lastRideReport: RideReport | null = null;
+  private evpWasLocked = false;
 
   // Subway train motion and screen shake
   public screenShake: { x: number; y: number; rot: number; intensity: number } = {
@@ -803,6 +833,13 @@ export class GameEngine {
     this.finalExitChoice = null;
     this.resolvedEnding = null;
     this.trestleBadgeChecked = false;
+    this.rideEchoes.reset();
+    this.echoInView = null;
+    this.activeEcho = null;
+    this.carBuilder.setEchoHighlight(null);
+    this.rideCollector.reset(100);
+    this.lastRideReport = null;
+    this.evpWasLocked = false;
     this.stopTape();
 
     // Reset world entities
@@ -888,6 +925,7 @@ export class GameEngine {
       // Sanity starts where that stretch's band allows (the first drift clamps it into the band).
       this.bandStop = SEGS[from].stop;
       this.san = this.getBand(this.bandStop)[1];
+      this.rideCollector.reset(this.san);
       // Dad handed you the recorder at the Stop 6 Safe Haven; by Chapter III you have it.
       if (SEGS[from].stop > 6) evp.hasRecorder = true;
     }
@@ -936,6 +974,7 @@ export class GameEngine {
   public startCutscene(id: CutsceneId, onEnd?: () => void) {
     this.standUp();
     this.seatInView = null;
+    this.activeEcho = null;
     evp.lower();
     polaroidManager.setViewfinder(false);
     this.flagHeld = false;
@@ -973,6 +1012,21 @@ export class GameEngine {
   }
 
   public chooseCutsceneReply(index: number) {
+    const dlg = this.cutscene?.dialogue;
+    const picked = dlg?.choices?.[index];
+    if (!this.freePlay && dlg && picked) {
+      this.rideCollector.addDecision(
+        {
+          kind: 'intro',
+          stop: '1',
+          prompt: `${dlg.speaker}: "${dlg.line}"`,
+          choice: picked.line,
+          outcome: 'Family conversation before departure',
+          t: this.GT,
+        },
+        { alsoTimeline: true, tone: 'neutral' }
+      );
+    }
     this.handleCutsceneAdvance(this.cutscene?.choose(index) ?? null);
   }
 
@@ -1162,6 +1216,18 @@ export class GameEngine {
       this.sched(L - 9.0, () => this.setPA(fillRoute('{terminus}. This is the last stop on this train.'), 5.0));
     }
 
+    if (!this.freePlay) {
+      const stopLabel = `${seg.stop}${seg.b ? 'b' : ''}`;
+      this.rideCollector.addEvent({
+        kind: 'departure',
+        t: this.GT,
+        stop: stopLabel,
+        title: `Departed toward ${routeManager.getStopName(seg.stop)}`,
+        detail: `${routeManager.routeId} Line · Segment ${stopLabel}`,
+        tone: 'neutral',
+      });
+    }
+
     this.notifyUI();
   }
 
@@ -1309,6 +1375,7 @@ export class GameEngine {
     const i = ok[Math.floor(Math.random() * ok.length)];
     this.tubeFlicker = { i, until: this.GT + GameEngine.TUBE_FLICKER_S };
     audioEngine.thirdRailSpark();
+    this.emitVisualCue('[Overhead ballast spark]', 2.0);
     return i;
   }
 
@@ -1408,6 +1475,29 @@ export class GameEngine {
     }
 
     this.stopLog.push(rec);
+    if (!this.freePlay) {
+      const stopLabel = `${seg.stop}${seg.b ? 'b' : ''}`;
+      for (const a of rec.anoms) {
+        this.rideCollector.addEvent({
+          kind: 'anomaly',
+          t: this.GT,
+          stop: stopLabel,
+          title: a.hit ? `Detected anomaly (${a.via === 'both' ? 'flag + photo' : a.via ?? 'flag'})` : 'Missed anomaly',
+          detail: a.desc,
+          tone: a.hit ? 'good' : 'bad',
+        });
+      }
+      if (rec.fps.length > 0) {
+        this.rideCollector.addEvent({
+          kind: 'anomaly',
+          t: this.GT,
+          stop: stopLabel,
+          title: `${rec.fps.length} false ${rec.fps.length === 1 ? 'flag' : 'flags'}`,
+          detail: rec.fps.join(', '),
+          tone: 'warn',
+        });
+      }
+    }
     return rec;
   }
 
@@ -1448,9 +1538,12 @@ export class GameEngine {
       this.sched(0.9, () => this.setPA(`This is ${routeManager.getStopName(seg.stop)}.`, 3.0));
     }
 
-    this.sched(0.35, () => this.earlyArrivalCue.play(
-      routeManager.routeId, seg.stop, (altered) => audioEngine.chime(altered),
-    ));
+    this.sched(0.35, () => {
+      this.earlyArrivalCue.play(
+        routeManager.routeId, seg.stop, (altered) => audioEngine.chime(altered),
+      );
+      this.emitVisualCue('[Station arrival chime]', 2.2);
+    });
     const openAt = 0.35 + (tick === 'doors' ? 1.15 : 1.95);
 
     if (seg.bait) {
@@ -1498,6 +1591,24 @@ export class GameEngine {
 
   private resolveFinalExitChoice(choice: ExitChoice) {
     this.finalExitChoice = choice;
+    const choiceLabel: Record<ExitChoice, string> = {
+      escalators: 'Follow Mom and Dad to the escalators',
+      lower_level: 'Follow the static down the side stairs',
+      surface_hatch: 'Push through the emergency door',
+    };
+    if (!this.freePlay) {
+      this.rideCollector.addDecision(
+        {
+          kind: 'exit',
+          stop: '13',
+          prompt: `Final exit at ${routeManager.getStopName(13)}`,
+          choice: choiceLabel[choice],
+          outcome: 'Committed to final exit path',
+          t: this.GT,
+        },
+        { alsoTimeline: true, tone: 'neutral' }
+      );
+    }
     const line: Record<ExitChoice, string> = {
       escalators: '<em>You follow your parents toward the escalators.</em>',
       lower_level: '<em>You drift toward the side stairs. The hiss in your pocket gets louder.</em>',
@@ -1511,10 +1622,16 @@ export class GameEngine {
     const seg = this.seg!;
     rec.doors = choice;
 
+    const stopLabel = `${seg.stop}${seg.b ? 'b' : ''}`;
+    const stopName = routeManager.getStopName(seg.stop);
+    const doorText = choice === 'stay' ? 'Stayed on' : 'Stepped off';
+    let doorOutcome = '';
+
     if (rec.type === 'real') {
       rec.correct = choice === 'stay';
+      doorOutcome = choice === 'stay' ? 'Remained aboard at real stop' : 'Stepped off early at real stop (+Suspicion, -Sanity)';
       if (choice === 'off') {
-        this.addSus(SUS.falsePos, `Stepped off at ${routeManager.getStopName(seg.stop)}, a real stop`, this.carBuilder.parents[0]);
+        this.addSus(SUS.falsePos, `Stepped off at ${stopName}, a real stop`, this.carBuilder.parents[0]);
         this.addSanity(SAN.falsePos, 'Stepped off at a real stop');
         this.say(0, 'Hey! Where are you going? Get back in here.', 3.0);
         this.sched(3.2, () => this.departNext());
@@ -1523,6 +1640,7 @@ export class GameEngine {
       }
     } else if (rec.type === 'haven') {
       rec.correct = choice === 'off';
+      doorOutcome = choice === 'off' ? 'Stepped off into Safe Haven (+Sanity)' : 'Refused Safe Haven (+Suspicion)';
       if (choice === 'off') {
         this.executeSafeHaven();
       } else {
@@ -1533,6 +1651,12 @@ export class GameEngine {
     } else {
       // False Stop
       rec.correct = choice === 'stay';
+      doorOutcome =
+        choice === 'stay'
+          ? 'Avoided False Stop trap'
+          : seg.forgiving
+          ? 'Stepped toward False Stop; Mom pulled you back (+Suspicion)'
+          : 'Stepped off into False Stop Trial';
       if (choice === 'stay') {
         this.departNext();
       } else if (seg.forgiving) {
@@ -1542,6 +1666,18 @@ export class GameEngine {
       } else {
         this.startTrial();
       }
+    }
+
+    if (!this.freePlay) {
+      this.rideCollector.addDecision({
+        kind: 'doors',
+        stop: stopLabel,
+        prompt: `Doors at ${stopName}`,
+        choice: doorText,
+        outcome: doorOutcome,
+        correct: rec.correct,
+        t: this.GT,
+      });
     }
   }
 
@@ -1554,6 +1690,7 @@ export class GameEngine {
       this.say(1, fillRoute(`${13 - stop} more stops to {terminus}.`), 2.5);
     }
     audioEngine.chime();
+    this.emitVisualCue('[Departure door chime]', 2.0);
     this.sched(1.4, () => {
       this.doorTarget = 0;
     });
@@ -1636,20 +1773,45 @@ export class GameEngine {
 
     const win = (t >= 2 ? 5.0 : 6.5) + (this.isTouch ? 0.5 : 0);
 
+    const stopLabel = this.seg ? `${this.seg.stop}${this.seg.b ? 'b' : ''}` : String(this.bandStop);
+    const parentName = p.label;
+
     this.presentChoice({
       items: opts,
       window: win,
       glitch: [0, 0.1, 0.25, 0.4][t],
       reshuffle: t >= 2,
-      onPick: (val) => {
+      onPick: (val, _rt, pickedTxt) => {
         if (!val) {
           this.addSus(SUS.timeout, 'Ignored your parents', p);
           this.addSanity(SAN.timeout, 'Mask hesitation');
           this.say(L.who, '\u2026Hello? You spacing out?', 2.8);
           this.releaseParent(p);
+          if (!this.freePlay) {
+            this.rideCollector.addDecision({
+              kind: 'mask',
+              stop: stopLabel,
+              prompt: `${parentName} asked: "${L.line}"`,
+              choice: 'No response (timed out)',
+              outcome: 'Raised suspicion and lost sanity',
+              correct: false,
+              t: this.GT,
+            });
+          }
         } else if (val === 'calm') {
           this.say(L.who, ['Good.', 'Okay, good.', 'Alright.'][Math.floor(Math.random() * 3)], 2.2);
           this.releaseParent(p);
+          if (!this.freePlay) {
+            this.rideCollector.addDecision({
+              kind: 'mask',
+              stop: stopLabel,
+              prompt: `${parentName} asked: "${L.line}"`,
+              choice: pickedTxt || L.calm,
+              outcome: 'Composure held',
+              correct: true,
+              t: this.GT,
+            });
+          }
         } else {
           this.addSus(SUS.maskFail, 'Off response during mask check', p);
           this.addSanity(SAN.maskFail, 'Mask slip');
@@ -1659,6 +1821,17 @@ export class GameEngine {
             2.8
           );
           this.releaseParent(p);
+          if (!this.freePlay) {
+            this.rideCollector.addDecision({
+              kind: 'mask',
+              stop: stopLabel,
+              prompt: `${parentName} asked: "${L.line}"`,
+              choice: pickedTxt || L.off[0],
+              outcome: 'Mask slip (+Suspicion, -Sanity)',
+              correct: false,
+              t: this.GT,
+            });
+          }
         }
       },
     });
@@ -1686,14 +1859,27 @@ export class GameEngine {
       this.carBuilder.parents.forEach((p) => this.releaseParent(p));
       this.addSanity(SAN.intervention, 'Concerned intervention');
       this.sus = 40;
-      this.susLog.push({ t: this.GT, n: -20, reason: 'Concerned intervention', stop: this.seg ? this.seg.stop : 1 });
+      const stopNum = this.seg ? this.seg.stop : 1;
+      this.susLog.push({ t: this.GT, n: -20, reason: 'Concerned intervention', stop: stopNum });
+      if (!this.freePlay) {
+        this.rideCollector.addEvent({
+          kind: 'suspicion',
+          t: this.GT,
+          stop: String(stopNum),
+          title: 'Parents intervened',
+          detail: 'Suspicion reached threshold; checks tightened for two stretches',
+          tone: 'bad',
+        });
+      }
       this.notifyUI();
     });
   }
 
   public startRestraintMoment() {
+    this.activeEcho = null;
     evp.lower();
     polaroidManager.setViewfinder(false);
+    const toggleHold = settings.get().holdInteractionMode === 'toggle';
     this.restraint = {
       t: 0,
       started: false,
@@ -1704,7 +1890,13 @@ export class GameEngine {
       grace: 0,
     };
     this.setHint(
-      this.isTouch ? 'Hold the button. Don\u2019t let go. Don\u2019t react.' : 'Hold Space. Don\u2019t let go. Don\u2019t react.',
+      toggleHold
+        ? this.isTouch
+          ? 'Tap the button to hold steady. Don\u2019t react.'
+          : 'Press Space to latch hold. Don\u2019t react.'
+        : this.isTouch
+        ? 'Hold the button. Don\u2019t let go. Don\u2019t react.'
+        : 'Hold Space. Don\u2019t let go. Don\u2019t react.',
       6.0
     );
     this.notifyUI();
@@ -1815,6 +2007,17 @@ export class GameEngine {
       this.addSanity(SAN.restraintFail, 'Restraint failed');
       this.setSub('<em>You flinch. Dad sees it.</em>', 3.0);
     }
+    if (!this.freePlay) {
+      this.rideCollector.addDecision({
+        kind: 'restraint',
+        stop: this.seg ? `${this.seg.stop}${this.seg.b ? 'b' : ''}` : '11',
+        prompt: 'Restraint moment (Stop 11)',
+        choice: ok ? 'Held steady' : 'Broke composure',
+        outcome: ok ? 'Composure maintained (+Sanity)' : `${why} (+Suspicion, -Sanity)`,
+        correct: ok,
+        t: this.GT,
+      });
+    }
     this.notifyUI();
   }
 
@@ -1851,8 +2054,9 @@ export class GameEngine {
     window: number;
     glitch?: number;
     reshuffle?: boolean;
-    onPick: (val: any, rt: number) => void;
+    onPick: (val: any, rt: number, pickedTxt?: string) => void;
   }) {
+    this.activeEcho = null;
     evp.lower(); // you lower the recorder (or the camera) to answer
     polaroidManager.setViewfinder(false);
     this.choice = {
@@ -1874,7 +2078,8 @@ export class GameEngine {
     if (!C) return;
     this.choice = null;
     const rt = C.window - C.left;
-    C.onPick(i < 0 ? null : C.items[i].val, rt);
+    const picked = i < 0 ? null : C.items[i];
+    C.onPick(picked ? picked.val : null, rt, picked?.txt);
     this.notifyUI();
   }
 
@@ -1882,6 +2087,9 @@ export class GameEngine {
     this.phase = 'end';
     this.cutscene = null;
     this.cutsceneOnEnd = null;
+    this.activeEcho = null;
+    this.echoInView = null;
+    this.carBuilder.setEchoHighlight(null);
     this.carBuilder.passingTrain.stop();
     this.passAt = null;
     this.tubeFlickerAt = null;
@@ -1924,6 +2132,57 @@ export class GameEngine {
     if (!offRecord()) this.saveRuns(runs);
     this.psychLog = recordRide(this.stopLog, Date.now(), routeManager.routeId);
     polaroidManager.develop(); // prints develop now, after scoring
+
+    // Build dedicated Post-Ride Report from actual recorded Story Mode events and persist (bounded)
+    const endRt = routeText();
+    const endTxt = endingText(this.resolvedEnding);
+    const completedAt = Date.now();
+    this.rideCollector.addEvent({
+      kind: 'ending',
+      t: this.GT,
+      stop: this.seg ? `${this.seg.stop}${this.seg.b ? 'b' : ''}` : '13',
+      title: `Ending: ${this.resolvedEnding.title}`,
+      detail: endTxt.summary,
+      tone: this.resolvedEnding.id === 'eternal_commute' || this.resolvedEnding.id === 'exposed' || this.resolvedEnding.id === 'collapse' ? 'bad' : 'good',
+    });
+    const storyRidePhotos = polaroidManager.photos.filter((p) => p.source !== 'freeplay');
+    const report = buildRideReport({
+      completedAt,
+      routeId: routeManager.routeId,
+      routeName: routeManager.activeRoute.name,
+      origin: endRt.origin,
+      terminus: endRt.terminusSign,
+      durationSec: this.GT,
+      endingId: this.resolvedEnding.id,
+      endingBadge: this.resolvedEnding.badge,
+      endingTitle: this.resolvedEnding.title,
+      endingSummary: endTxt.summary,
+      nightmare: this.nightmare,
+      filed: !offRecord(),
+      startSanity: this.rideCollector.startSanity,
+      finalSanity: this.san,
+      sanityRetainedPct: this.getSanityScore(),
+      finalBand: this.getBand(13),
+      sanSamples: this.sanSamples,
+      finalSuspicion: this.sus,
+      peakSuspicion: this.peak,
+      interventions: this.interventions,
+      susLog: this.susLog,
+      acc: { ...this.acc },
+      stopLog: this.stopLog,
+      restraintDone: this.restraintDone,
+      restraintOK: this.restraintOK,
+      restraintWhy: this.restraintWhy,
+      trials: this.trials,
+      polaroidsTaken: storyRidePhotos.length,
+      polaroidsWithAnomaly: storyRidePhotos.filter((p) => p.hasAnomalyInFrustum).length,
+      evpTapeTitles: evp.tapes.map((t) => t.title),
+      echoes: this.rideEchoes.list(),
+      decisions: this.rideCollector.decisions,
+      events: this.rideCollector.events,
+    });
+    this.lastRideReport = report;
+    saveRideReport(report);
 
     // Career achievements evaluation
     if (this.peak === 0) {
@@ -2458,18 +2717,62 @@ export class GameEngine {
     }
     this.prevDir = (this.prevDir || new THREE.Vector3()).copy(this.dirVec);
 
-    // Center gaze raycasting
-    this.raycaster.setFromCamera(this.centerVec, this.camera);
+    // Center gaze raycasting (with optional accessibility aim assistance)
     const activeTargets = this.carBuilder.getActiveTargets();
+    this.raycaster.setFromCamera(this.centerVec, this.camera);
     const hits = this.raycaster.intersectObjects(activeTargets, false);
-    const hit = hits[0];
-    const tid = hit && hit.distance < 14 ? (hit.object.userData.tid as string) : null;
+    let hit = hits[0];
+    let tid = hit && hit.distance < 14 ? (hit.object.userData.tid as string) : null;
+
+    if (settings.get().aimAssist && (!tid || (!isEchoTid(tid) && !tid.startsWith('gangway:')))) {
+      const offsets: ReadonlyArray<readonly [number, number]> = [
+        [0, -0.045],
+        [0, 0.045],
+        [-0.045, 0],
+        [0.045, 0],
+      ];
+      const probe = new THREE.Vector2();
+      for (const [ox, oy] of offsets) {
+        probe.set(ox, oy);
+        this.raycaster.setFromCamera(probe, this.camera);
+        const altHits = this.raycaster.intersectObjects(activeTargets, false);
+        const alt = altHits[0];
+        if (!alt || alt.distance >= 14) continue;
+        const altTid = alt.object.userData.tid as string | undefined;
+        if (!altTid) continue;
+        if (!tid || (isEchoTid(altTid) && alt.distance <= ECHO_INTERACT_DIST) || (altTid.startsWith('gangway:') && alt.distance < 3.5)) {
+          hit = alt;
+          tid = altTid;
+          break;
+        }
+      }
+      // Restore center ray for seat lookup
+      this.raycaster.setFromCamera(this.centerVec, this.camera);
+    }
+
     const previousSeat = this.seatInView;
-    const seatBlocker = this.freePlay
-      ? hits.find(({ object }) => object.userData.tid !== this.carBuilder.extraPerson.tid)
-      : hit;
+    const seatBlocker = hits.find(({ object }) => {
+      const oTid = object.userData.tid as string | undefined;
+      if (isEchoTid(oTid)) return false;
+      if (this.freePlay && oTid === this.carBuilder.extraPerson.tid) return false;
+      return true;
+    });
     this.seatInView = this.findSeatInView(seatBlocker?.distance ?? Infinity);
-    if (!!previousSeat !== !!this.seatInView) this.notifyUI();
+
+    // Optional Echo under reticle within comfortable inspection distance
+    const previousEchoId = this.echoInView?.id ?? null;
+    const canInspectEcho =
+      !this.handsBusy &&
+      !this.tutorial &&
+      !polaroidManager.isViewfinderOpen &&
+      (this.phase === 'ride' || this.phase === 'stop' || this.phase === 'intro');
+    const gazedEchoId = canInspectEcho && hit && hit.distance <= ECHO_INTERACT_DIST ? echoIdFromTid(tid) : null;
+    this.echoInView = gazedEchoId ? ECHO_BY_ID[gazedEchoId] : null;
+    this.carBuilder.setEchoHighlight(this.echoInView ? echoTidOf(this.echoInView.id) : null);
+
+    if (!!previousSeat !== !!this.seatInView || previousEchoId !== (this.echoInView?.id ?? null)) {
+      this.notifyUI();
+    }
 
     if (tid === this.gazeTid) {
       this.dwell += dt;
@@ -2569,8 +2872,24 @@ export class GameEngine {
       this.tapePlaying.charged = true;
     }
     const tape = evp.update(dt, this.phase === 'ride' && seg ? seg.stop : null, this.GT, seg ? `${seg.stop}${seg.b ? 'b' : ''}` : '');
+    const nowEvpLocked = evp.raised && !!evp.locked;
+    if (nowEvpLocked && !this.evpWasLocked) {
+      this.emitVisualCue('[Radio carrier signal locked]', 2.0);
+    }
+    this.evpWasLocked = nowEvpLocked;
     if (tape) {
       audioEngine.blip();
+      this.emitVisualCue(`[EVP tape saved: ${tape.title}]`, 2.4);
+      if (!this.freePlay) {
+        this.rideCollector.addEvent({
+          kind: 'evidence',
+          t: this.GT,
+          stop: tape.stop || String(this.bandStop),
+          title: `EVP tape recorded: ${tape.title}`,
+          detail: `${tape.freq}`,
+          tone: 'good',
+        });
+      }
       this.notifyUI();
     }
     audioEngine.evpUpdate({
@@ -2660,8 +2979,12 @@ export class GameEngine {
       if (!seg._screech && ts >= L - TD + 0.5) {
         seg._screech = true;
         audioEngine.screech(4.4, seg.whisper ? 0.14 : 0.07);
+        this.emitVisualCue('[Wheels screeching on curved rail]', 2.4);
         if (seg.whisper) {
-          this.sched(3.6, () => audioEngine.whisper(2.8));
+          this.sched(3.6, () => {
+            audioEngine.whisper(2.8);
+            this.emitVisualCue('[Faint whisper in the car]', 2.2);
+          });
         }
       }
 
@@ -2698,6 +3021,7 @@ export class GameEngine {
       if (this.whisperT <= 0) {
         this.whisperT = 14 + Math.random() * 12;
         audioEngine.whisper(2.4, { tier: this.tier, distant: true });
+        this.emitVisualCue('[Distant whisper through tunnel static]', 2.0);
       }
     }
     if (!this.freePlay && this.phase === 'ride' && this.seg) {
@@ -2716,7 +3040,8 @@ export class GameEngine {
       this.flagTid = null;
       return;
     }
-    if (this.flagHeld && !this.flagLock && this.gazeTid) {
+    // Echoes are optional environmental storytelling and strictly non-scorable: never flag them.
+    if (this.flagHeld && !this.flagLock && this.gazeTid && !isEchoTid(this.gazeTid)) {
       if (this.flagTid !== this.gazeTid) {
         this.flagTid = this.gazeTid;
         this.flagProg = 0;
@@ -2729,16 +3054,21 @@ export class GameEngine {
           this.segFlags.push({ tid: this.flagTid, gt: this.GT });
           // Same sound for every flag, so it never tells the player whether they were right.
           audioEngine.flagRegistered();
+          this.emitVisualCue('[Observation noted]', 1.6);
         }
         this.flagLock = true;
         this.notedT = this.GT;
+        if (settings.get().holdInteractionMode === 'toggle') {
+          // Release toggle hold once the observation locks so the player doesn't stay latched.
+          this.flagHeld = false;
+        }
         this.notifyUI();
       }
     } else if (!this.flagHeld) {
       this.flagProg = 0;
       this.flagLock = false;
       this.flagTid = null;
-    } else if (!this.gazeTid) {
+    } else if (!this.gazeTid || isEchoTid(this.gazeTid)) {
       this.flagProg = 0;
     }
   }
@@ -3085,6 +3415,56 @@ export class GameEngine {
 
   public interactGangwayDoor(): boolean {
     return engineTools.interactGangwayDoor(this);
+  }
+
+  /**
+   * Examine the Echo currently under the reticle (or a specific Echo ID when triggered directly).
+   * Strictly non-scorable: never alters sanity, suspicion, anomaly flags, or endings.
+   */
+  public interactEcho(explicitId?: string): boolean {
+    if (this.paused || this.phase === 'menu' || this.phase === 'end' || this.phase === 'trial') return false;
+    if (this.handsBusy || polaroidManager.isViewfinderOpen) return false;
+    const def = explicitId ? ECHO_BY_ID[explicitId] : this.echoInView;
+    if (!def) return false;
+
+    const stopLabel = this.seg ? `${this.seg.stop}${this.seg.b ? 'b' : ''}` : String(this.bandStop);
+    const stopName = routeManager.getStopName(this.seg ? this.seg.stop : this.bandStop);
+    const alreadyInRide = this.rideEchoes.has(def.id);
+    const res = alreadyInRide
+      ? { valid: true, isNew: false, saved: !offRecord() && !this.freePlay, archive: undefined }
+      : recordEchoDiscovery(def.id, {
+          routeId: routeManager.routeId,
+          stopName,
+          forceOffRecord: this.freePlay,
+        });
+
+    const rideEntry = this.rideEchoes.record(def, { stop: stopLabel, t: this.GT, isNew: res.isNew });
+    if (rideEntry.added && !this.freePlay) {
+      this.rideCollector.addEvent({
+        kind: 'echo',
+        t: this.GT,
+        stop: stopLabel,
+        title: `Echo examined: ${def.title}`,
+        detail: `${def.carLabel} — ${def.where}`,
+        tone: 'neutral',
+      });
+    }
+
+    this.activeEcho = {
+      echo: def,
+      isNew: res.isNew,
+      saved: res.saved,
+      discoveredCount: countDiscoveredEchoes(res.archive),
+      totalCount: ECHOES.length,
+    };
+    this.notifyUI();
+    return true;
+  }
+
+  public closeEcho(): void {
+    if (!this.activeEcho) return;
+    this.activeEcho = null;
+    this.notifyUI();
   }
 
   /**
