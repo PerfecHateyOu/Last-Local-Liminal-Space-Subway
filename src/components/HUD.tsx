@@ -11,7 +11,7 @@
 import React from 'react';
 import { GameEngine } from '../game/gameState';
 import { STOPS, TIER_NAMES, CFG } from '../constants';
-import { Volume2, VolumeX, Pause, Camera, Image as ImageIcon, DoorOpen, GitBranch, Mic, Maximize2, Minimize2, Megaphone } from 'lucide-react';
+import { Volume2, VolumeX, Pause, Camera, Image as ImageIcon, DoorOpen, GitBranch, Mic, Maximize2, Minimize2, Megaphone, Bookmark } from 'lucide-react';
 import { fullscreenSupported, toggleFullscreen, useFullscreen } from '../ui/fullscreen';
 import { HeartbeatTrace } from './HeartbeatTrace';
 import { MoveStick } from './MoveStick';
@@ -87,7 +87,8 @@ export const HUD: React.FC<HUDProps> = ({
   }, [hudShown]);
   // Key hints: on for the whole of your first ride (nothing finished on this device yet), and for
   // the first minute of later rides; then they fade. Settings can turn them off.
-  const { showHints, debugOverlay, subtitleSize, subtitleBackdrop, visualAudioCues, keyBindings } = useSettings();
+  const { showHints, debugOverlay, subtitleSize, subtitleBackdrop, visualAudioCues, holdInteractionMode, keyBindings } = useSettings();
+  const toggleHold = holdInteractionMode === 'toggle';
   const camKey = formatKeyCode(keyBindings.camera);
   const evpKey = formatKeyCode(keyBindings.evp);
   const eviKey = formatKeyCode(keyBindings.evidence);
@@ -386,12 +387,33 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       </div>
 
+      {/* Optional Environmental Echo Examine Prompt */}
+      {G.echoInView && !G.activeEcho && !G.seatAction && !G.nearGangwayDoor && (
+        <div className="absolute left-1/2 top-56 sm:top-44 -translate-x-1/2 pointer-events-auto">
+          <button
+            type="button"
+            data-testid="echo-prompt"
+            onClick={() => G.interactEcho()}
+            aria-keyshortcuts={interactKey}
+            className="flex min-h-11 items-center gap-2 rounded-full border border-warn/70 bg-black/85 px-4 py-2 text-xs sm:text-sm font-bold text-cream shadow-xl hover:border-warn transition-colors"
+          >
+            <Bookmark className="w-4 h-4 text-warn shrink-0" aria-hidden="true" />
+            <span>Examine {G.echoInView.title}</span>
+            {!G.isTouch && (
+              <kbd className="rounded bg-warn/25 text-warn-hi px-1.5 py-0.5 font-mono text-3xs">
+                {interactKey}
+              </kbd>
+            )}
+          </button>
+        </div>
+      )}
+
       {/* Inter-Car Gangway Door Open Prompt */}
       {!G.seatAction && G.nearGangwayDoor && (
         <div className="absolute left-1/2 top-56 sm:top-44 -translate-x-1/2 pointer-events-auto">
           <button
             onClick={() => G.interactGangwayDoor()}
-            className="flex items-center gap-2 px-4 py-2 rounded-full bg-black/85 border border-g-line text-cream font-bold text-xs sm:text-sm tracking-wide shadow-2xl hover:bg-black transition-all active:scale-95 animate-bounce"
+            className="flex items-center gap-2 px-4 py-2 rounded-full bg-black/85 border border-g-line text-cream font-bold text-xs sm:text-sm tracking-wide shadow-2xl hover:bg-black transition-all active:scale-95 animate-bounce calm:animate-none"
           >
             <DoorOpen className="w-4 h-4 text-g-line" />
             <span>PUSH GANGWAY DOOR</span>
@@ -474,7 +496,11 @@ export const HUD: React.FC<HUDProps> = ({
         <div
           data-testid="hud-subtitle"
           className={`absolute left-1/2 -translate-x-1/2 max-sm:portrait:w-max max-w-[min(92vw,680px)] px-4 py-2.5 rounded text-center text-cream leading-relaxed transit-sign-flicker-subtle transition-all duration-300 ${
-            subtitleSize === 'large' ? 'text-base sm:text-lg font-medium' : 'text-sm sm:text-base'
+            subtitleSize === 'xlarge'
+              ? 'text-lg sm:text-xl font-semibold'
+              : subtitleSize === 'large'
+              ? 'text-base sm:text-lg font-medium'
+              : 'text-sm sm:text-base'
           } ${
             subtitleBackdrop
               ? 'bg-black/85 border border-white/15 shadow-lg'
@@ -564,19 +590,35 @@ export const HUD: React.FC<HUDProps> = ({
       {!G.freePlay && !G.cutsceneActive && !showChoices && !evp.raised && !(G.isTouch && polaroidManager.isViewfinderOpen) && (
         <div className="absolute right-4 bottom-5 pointer-events-auto">
           <button
+            type="button"
             onPointerDown={(e) => {
               e.preventDefault();
               onFlagDown();
             }}
-            onPointerUp={onFlagUp}
-            onPointerCancel={onFlagUp}
+            onPointerUp={toggleHold ? undefined : onFlagUp}
+            onPointerCancel={toggleHold ? undefined : onFlagUp}
             onContextMenu={(e) => e.preventDefault()}
-            aria-label={isRestraint ? 'Hold: don’t let go' : 'Flag: hold to catch'}
+            aria-pressed={toggleHold ? G.flagHeld : undefined}
+            aria-label={
+              isRestraint
+                ? toggleHold
+                  ? G.flagHeld
+                    ? 'Holding steady — tap to release'
+                    : 'Hold: tap to hold steady'
+                  : 'Hold: don’t let go'
+                : toggleHold
+                ? G.flagHeld
+                  ? 'Flagging — tap to cancel'
+                  : 'Flag: tap to catch'
+                : 'Flag: hold to catch'
+            }
             className={`relative flex flex-col items-center justify-center rounded-full border transition-[transform,background-color,border-color] duration-200 active:scale-95 shadow-xl ${
               isNoted ? 'scale-110 calm:scale-100' : ''
             } ${
               isRestraint
-                ? 'w-24 h-24 sm:w-28 sm:h-28 bg-warn/20 hover:bg-warn/30 border-warn text-warn'
+                ? G.flagHeld
+                  ? 'w-24 h-24 sm:w-28 sm:h-28 bg-warn/35 border-warn-hi text-warn-hi'
+                  : 'w-24 h-24 sm:w-28 sm:h-28 bg-warn/20 hover:bg-warn/30 border-warn text-warn'
                 : G.flagHeld
                 ? 'w-20 h-20 sm:w-22 sm:h-22 bg-g-line/30 border-g-line text-cream'
                 : 'w-20 h-20 sm:w-22 sm:h-22 bg-black/65 hover:bg-black/80 border-white/30 text-cream'
@@ -598,9 +640,21 @@ export const HUD: React.FC<HUDProps> = ({
                 />
               </svg>
             )}
-            <span className="font-extrabold tracking-wider text-xs sm:text-sm">{isRestraint ? 'HOLD' : 'FLAG'}</span>
+            <span className="font-extrabold tracking-wider text-xs sm:text-sm">
+              {isRestraint ? (G.flagHeld && toggleHold ? 'HOLDING' : 'HOLD') : G.flagHeld && toggleHold ? 'FLAGGING' : 'FLAG'}
+            </span>
             <small className={`text-3xs font-semibold ${isRestraint ? 'text-warn-hi' : 'text-cream/80'}`}>
-              {isRestraint ? "don't let go" : 'hold to catch'}
+              {isRestraint
+                ? toggleHold
+                  ? G.flagHeld
+                    ? 'tap to release'
+                    : 'tap to hold'
+                  : "don't let go"
+                : toggleHold
+                ? G.flagHeld
+                  ? 'tap to cancel'
+                  : 'tap to catch'
+                : 'hold to catch'}
             </small>
           </button>
         </div>

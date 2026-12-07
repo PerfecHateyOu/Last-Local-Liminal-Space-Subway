@@ -27,6 +27,7 @@ import { evp } from '../game/evpManager';
 import { polaroidManager } from '../game/polaroidManager';
 import { X, Megaphone, Flag } from 'lucide-react';
 import { useEscape } from '../ui/escape';
+import { useSettings } from '../settings';
 import { atStop, nextStopIndex, susStage } from '../ui/paBoardModel';
 
 /** The HUD's one glass surface over the 3D view (same as HUD.tsx: no backdrop blur). */
@@ -52,6 +53,8 @@ interface PaBoardProps {
 
 export const PaBoard: React.FC<PaBoardProps> = ({ engine, open, unread, toastUp, onToggle, onFlagDown, onFlagUp }) => {
   const G = engine;
+  const { holdInteractionMode } = useSettings();
+  const toggleHold = holdInteractionMode === 'toggle';
   const panelRef = useRef<HTMLElement>(null);
   const routeRef = useRef<HTMLOListElement>(null);
   // True only while this button is the thing holding the flag, so closing the panel
@@ -341,20 +344,23 @@ export const PaBoard: React.FC<PaBoardProps> = ({ engine, open, unread, toastUp,
               if (handsBusy) return;
               e.preventDefault();
               e.stopPropagation();
-              holdingRef.current = true;
-              holdingIdRef.current = e.pointerId;
-              try {
-                e.currentTarget.setPointerCapture(e.pointerId);
-              } catch {
-                /* synthetic or already-ended pointer: the window pointerup still releases */
+              if (!toggleHold) {
+                holdingRef.current = true;
+                holdingIdRef.current = e.pointerId;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  /* synthetic or already-ended pointer: the window pointerup still releases */
+                }
               }
               onFlagDown();
             }}
-            onPointerUp={endHold}
-            onPointerCancel={endHold}
-            onLostPointerCapture={endHold}
+            onPointerUp={toggleHold ? undefined : endHold}
+            onPointerCancel={toggleHold ? undefined : endHold}
+            onLostPointerCapture={toggleHold ? undefined : endHold}
             onContextMenu={(e) => e.preventDefault()}
-            aria-label="Flag: hold to catch"
+            aria-pressed={toggleHold ? G.flagHeld : undefined}
+            aria-label={toggleHold ? (G.flagHeld ? 'Flagging — tap to cancel' : 'Flag: tap to catch') : 'Flag: hold to catch'}
             aria-disabled={handsBusy || undefined}
             className={`touch-none w-full flex items-center justify-center gap-2 min-h-11 px-3 py-2 rounded-lg border font-extrabold tracking-wider text-sm max-[400px]:text-xs max-[400px]:tracking-normal max-[400px]:gap-1.5 max-[400px]:px-2 transition-colors active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cream ${
               handsBusy
@@ -365,13 +371,15 @@ export const PaBoard: React.FC<PaBoardProps> = ({ engine, open, unread, toastUp,
             }`}
           >
             <Flag className="w-4 h-4 shrink-0" />
-            {handsBusy ? 'FLAG — HANDS BUSY' : G.flagHeld ? 'FLAGGING…' : 'HOLD TO FLAG'}
+            {handsBusy ? 'FLAG — HANDS BUSY' : G.flagHeld ? 'FLAGGING…' : toggleHold ? 'TAP TO FLAG' : 'HOLD TO FLAG'}
             <kbd className="text-3xs opacity-70 bg-white/10 px-1 py-0.5 rounded font-mono max-[400px]:hidden">F</kbd>
           </button>
           <div className="mt-1.5 h-1 rounded-full bg-white/15 overflow-hidden" aria-hidden="true">
             <div className="h-full bg-g-line transition-all duration-100" style={{ width: `${flagRatio * 100}%` }} />
           </div>
-          <p className="mt-1.5 text-3xs text-cream/40 font-mono">[B] PA board · [F] hold to flag</p>
+          <p className="mt-1.5 text-3xs text-cream/40 font-mono">
+            [B] PA board · [F] {toggleHold ? 'press to toggle flag' : 'hold to flag'}
+          </p>
         </div>
       )}
     </section>

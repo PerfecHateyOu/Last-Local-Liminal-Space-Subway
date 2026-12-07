@@ -52,7 +52,13 @@ function DialoguePanel({ cutscene, isTouch, onSkip, onAdvance, onChoose }: Cutsc
           </p>
           <p
             data-testid="cutscene-line"
-            className={`mt-1 leading-relaxed ${subtitleSize === 'large' ? 'text-lg sm:text-xl' : 'text-base sm:text-lg'}`}
+            className={`mt-1 leading-relaxed ${
+              subtitleSize === 'xlarge'
+                ? 'text-xl sm:text-2xl'
+                : subtitleSize === 'large'
+                ? 'text-lg sm:text-xl'
+                : 'text-base sm:text-lg'
+            }`}
           >
             {dialogue.line}
           </p>

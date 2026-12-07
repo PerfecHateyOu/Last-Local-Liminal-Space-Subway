@@ -103,4 +103,88 @@ describe('Checkpoint D2 — Accessibility & Remappable Controls', () => {
       settings.set({ ...DEFAULT_SETTINGS, ...prev });
     }
   });
+
+  test('expanded accessibility settings sanitize, persist, and reset independently without touching other settings', () => {
+    const prev = settings.get();
+    try {
+      // Customize non-accessibility settings AND accessibility settings
+      settings.set({
+        lookSensitivity: 1.65,
+        invertY: true,
+        gameVolume: 0.45,
+        musicVolume: 0.3,
+        graphicsQuality: 'low',
+        colorVisionMode: 'deuteranopia',
+        uiTextScale: 1.25,
+        highContrast: true,
+        aimAssist: true,
+        holdInteractionMode: 'toggle',
+        subtitleSize: 'xlarge',
+        visualAudioCues: true,
+        screenEffects: 'reduced',
+        cameraShake: 0.2,
+        headBob: 0.3,
+      });
+
+      expect(settings.get().colorVisionMode).toBe('deuteranopia');
+      expect(settings.get().uiTextScale).toBeCloseTo(1.25, 5);
+      expect(settings.get().highContrast).toBe(true);
+      expect(settings.get().aimAssist).toBe(true);
+      expect(settings.get().holdInteractionMode).toBe('toggle');
+      expect(settings.get().subtitleSize).toBe('xlarge');
+
+      // Out-of-range & invalid values sanitize safely (including legacy settings missing new keys)
+      localStorage.setItem(
+        'gtrain-settings',
+        JSON.stringify({
+          lookSensitivity: 1.65,
+          invertY: true,
+          gameVolume: 0.45,
+          musicVolume: 0.3,
+          graphicsQuality: 'low',
+          colorVisionMode: 'invalid_mode',
+          uiTextScale: 99,
+          holdInteractionMode: 'invalid',
+        })
+      );
+      settings.reloadFromStorage();
+      expect(settings.get().colorVisionMode).toBe('none');
+      expect(settings.get().uiTextScale).toBeCloseTo(1.35, 5);
+      expect(settings.get().holdInteractionMode).toBe('hold');
+      expect(settings.get().highContrast).toBe(false);
+      expect(settings.get().aimAssist).toBe(false);
+
+      // Re-apply accessibility overrides then reset ONLY accessibility
+      settings.set({
+        colorVisionMode: 'tritanopia',
+        uiTextScale: 1.2,
+        highContrast: true,
+        aimAssist: true,
+        holdInteractionMode: 'toggle',
+        subtitleSize: 'xlarge',
+        visualAudioCues: true,
+        screenEffects: 'reduced',
+      });
+      settings.resetAccessibility();
+
+      // Accessibility fields are restored to defaults
+      expect(settings.get().colorVisionMode).toBe('none');
+      expect(settings.get().uiTextScale).toBe(1);
+      expect(settings.get().highContrast).toBe(false);
+      expect(settings.get().aimAssist).toBe(false);
+      expect(settings.get().holdInteractionMode).toBe('hold');
+      expect(settings.get().subtitleSize).toBe('normal');
+      expect(settings.get().visualAudioCues).toBe(false);
+      expect(settings.get().screenEffects).toBe('system');
+
+      // Non-accessibility fields remain untouched
+      expect(settings.get().lookSensitivity).toBeCloseTo(1.65, 5);
+      expect(settings.get().invertY).toBe(true);
+      expect(settings.get().gameVolume).toBeCloseTo(0.45, 5);
+      expect(settings.get().musicVolume).toBeCloseTo(0.3, 5);
+      expect(settings.get().graphicsQuality).toBe('low');
+    } finally {
+      settings.set({ ...DEFAULT_SETTINGS, ...prev });
+    }
+  });
 });

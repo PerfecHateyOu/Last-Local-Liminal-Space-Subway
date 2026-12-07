@@ -22,6 +22,7 @@ import {
   type CarHardwareHandle,
   type OperatorCabHandle,
 } from './cabDetails';
+import { buildEchoWorldProps, type EchoWorldProp } from '../game/echoes';
 
 export interface TargetEntry {
   root: THREE.Object3D;
@@ -177,6 +178,9 @@ export class SubwayCarBuilder {
   // Target registry for gaze & flagging
   public registry: TargetEntry[] = [];
   public targetLabels: Record<string, string> = {};
+  public echoProps: EchoWorldProp[] = [];
+  private disposeEchoes: (() => void) | null = null;
+  private highlightedEchoTid: string | null = null;
 
   constructor(scene: THREE.Scene, maxAniso: number = 8) {
     this.scene = scene;
@@ -298,6 +302,14 @@ export class SubwayCarBuilder {
     this.buildAds();
     this.buildRouteMaps();
     this.buildPassengers();
+    const echoesBuilt = buildEchoWorldProps({
+      carA: this.carAGroup,
+      carB: this.carGroup,
+      carC: this.carCGroup,
+      registerTarget: (root, tid, label, keep) => this.registerTarget(root, tid, label, keep),
+    });
+    this.echoProps = echoesBuilt.props;
+    this.disposeEchoes = echoesBuilt.dispose;
     this.buildTunnel();
     this.passingTrain = new PassingTrain(this.worldGroup);
     this.trestle = new TrestleBuilder(this.worldGroup);
@@ -1406,8 +1418,23 @@ export class SubwayCarBuilder {
     };
   }
 
+  /** Subtle emissive cue on the Echo currently within reach and under the reticle (no point lights). */
+  public setEchoHighlight(tid: string | null) {
+    if (this.highlightedEchoTid === tid) return;
+    this.highlightedEchoTid = tid;
+    for (const p of this.echoProps) {
+      const focused = p.tid === tid;
+      p.visualMat.emissive.setHex(focused ? 0x6b5a34 : 0x1a1710);
+      p.visualMat.emissiveIntensity = focused ? 0.65 : 0.3;
+    }
+  }
+
   /** Dispose all textures, geometries, and materials created by the subway scene builder. */
   public dispose() {
+    this.disposeEchoes?.();
+    this.disposeEchoes = null;
+    this.echoProps = [];
+    this.highlightedEchoTid = null;
     this.leadCab?.dispose();
     this.leadCab = null;
     this.rearCab?.dispose();

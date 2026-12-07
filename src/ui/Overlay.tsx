@@ -51,6 +51,9 @@ export interface OverlayProps {
   sheet?: boolean;
   role?: 'dialog' | 'alertdialog';
   testId?: string;
+  /** Optional tabIndex for scrollable text-only bodies so keyboard users can scroll them. */
+  bodyTabIndex?: number;
+  bodyAriaLabel?: string;
 }
 
 export const Overlay: React.FC<OverlayProps> = ({
@@ -70,6 +73,8 @@ export const Overlay: React.FC<OverlayProps> = ({
   sheet = true,
   role = 'dialog',
   testId,
+  bodyTabIndex,
+  bodyAriaLabel,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
   useEscape(onClose, escape);
@@ -92,7 +97,13 @@ export const Overlay: React.FC<OverlayProps> = ({
         className={`overlay-panel relative w-full ${WIDTH[width]} max-h-full min-h-0 flex flex-col overflow-hidden rounded-lg shadow-2xl ${panelClassName}`}
       >
         {header && <div className="shrink-0 relative z-10">{header}</div>}
-        <div className={`overlay-body relative flex-1 min-h-0 overflow-y-auto overscroll-contain ${bodyClassName}`}>{children}</div>
+        <div
+          tabIndex={bodyTabIndex}
+          aria-label={bodyAriaLabel}
+          className={`overlay-body relative flex-1 min-h-0 overflow-y-auto overscroll-contain ${bodyClassName}`}
+        >
+          {children}
+        </div>
         {footer && <div className="shrink-0 relative z-10">{footer}</div>}
       </div>
     </div>,

@@ -11,9 +11,12 @@ import {
   useSettings,
   savedProgress,
   SENSITIVITY_RANGE,
+  UI_TEXT_SCALE_RANGE,
   type ScreenEffects,
   type GraphicsQuality,
   type SubtitleSize,
+  type ColorVisionMode,
+  type HoldInteractionMode,
 } from '../settings';
 import {
   REBINDABLE_ACTIONS,
@@ -46,7 +49,41 @@ const QUALITY_OPTIONS: Array<{ value: GraphicsQuality; label: string }> = [
 const SUBTITLE_SIZES: Array<{ value: SubtitleSize; label: string }> = [
   { value: 'normal', label: 'Normal' },
   { value: 'large', label: 'Large' },
+  { value: 'xlarge', label: 'Extra Large' },
 ];
+
+const COLOR_VISION_OPTIONS: Array<{ value: ColorVisionMode; label: string }> = [
+  { value: 'none', label: 'Default' },
+  { value: 'protanopia', label: 'Protanopia' },
+  { value: 'deuteranopia', label: 'Deuteranopia' },
+  { value: 'tritanopia', label: 'Tritanopia' },
+];
+
+const HOLD_MODES: Array<{ value: HoldInteractionMode; label: string }> = [
+  { value: 'hold', label: 'Hold' },
+  { value: 'toggle', label: 'Toggle' },
+];
+
+/** Keyboard Left/Right/Up/Down navigation for ARIA radiogroups. */
+function handleRadioGroupKeyDown<T extends string>(
+  e: React.KeyboardEvent,
+  options: ReadonlyArray<{ value: T }>,
+  currentIdx: number,
+  onSelect: (v: T) => void
+) {
+  let nextIdx: number | null = null;
+  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (currentIdx + 1) % options.length;
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') nextIdx = (currentIdx - 1 + options.length) % options.length;
+  else if (e.key === 'Home') nextIdx = 0;
+  else if (e.key === 'End') nextIdx = options.length - 1;
+  if (nextIdx !== null) {
+    e.preventDefault();
+    onSelect(options[nextIdx].value);
+    const parent = (e.currentTarget as HTMLElement).parentElement;
+    const radios = parent?.querySelectorAll<HTMLElement>('[role="radio"]');
+    radios?.[nextIdx]?.focus();
+  }
+}
 
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <section className="py-3.5 border-t border-white/10 first:border-t-0 first:pt-0">
@@ -118,6 +155,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
   const [showKeybinds, setShowKeybinds] = React.useState(false);
   const [rebinding, setRebinding] = React.useState<ActionId | null>(null);
   const [rebindNote, setRebindNote] = React.useState<string | null>(null);
+  const [a11yNote, setA11yNote] = React.useState<string | null>(null);
   // Counted when the confirmation opens, so it names exactly what will go.
   const saved = React.useMemo(() => savedProgress(), [confirmErase, erased, dataTick]);
   const saveReadOnly = isSaveReadOnly();
@@ -330,6 +368,58 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
 
           <Section title="Accessibility">
             <div>
+              <div id="set-colormode-label" className="text-sm text-cream font-semibold mb-1.5">
+                Color vision support
+              </div>
+              <div
+                role="radiogroup"
+                aria-labelledby="set-colormode-label"
+                aria-describedby="set-colormode-note"
+                className="grid grid-cols-2 gap-1 p-1 rounded bg-black/40 border border-white/10"
+              >
+                {COLOR_VISION_OPTIONS.map((o, idx) => {
+                  const on = s.colorVisionMode === o.value;
+                  return (
+                    <button
+                      key={o.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => settings.set({ colorVisionMode: o.value })}
+                      onKeyDown={(e) => handleRadioGroupKeyDown(e, COLOR_VISION_OPTIONS, idx, (v) => settings.set({ colorVisionMode: v }))}
+                      className={`py-2 px-2 rounded text-xs sm:text-sm inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
+                        on
+                          ? 'bg-g-line text-g-line-ink font-black ring-2 ring-inset ring-g-line-ink/40'
+                          : 'text-cream font-semibold hover:bg-white/10 active:translate-y-px'
+                      }`}
+                    >
+                      {on && <CheckIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      {o.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p id="set-colormode-note" className="mt-1.5 text-xs text-dim leading-snug">
+                Adapts UI status palettes and 3D color separation for Protanopia, Deuteranopia, or Tritanopia.
+              </p>
+            </div>
+            <Slider
+              id="set-ui-scale"
+              label="UI text size"
+              value={s.uiTextScale}
+              min={UI_TEXT_SCALE_RANGE[0]}
+              max={UI_TEXT_SCALE_RANGE[1]}
+              step={0.05}
+              display={pct(s.uiTextScale)}
+              onChange={(v) => settings.set({ uiTextScale: v })}
+            />
+            <Check
+              label="High contrast interface"
+              hint="Darker opaque panels, brighter labels, heavier borders, and high-visibility keyboard focus rings."
+              checked={s.highContrast}
+              onChange={(v) => settings.set({ highContrast: v })}
+            />
+            <div>
               <div id="set-effects-label" className="text-sm text-cream font-semibold mb-1.5">
                 Screen effects
               </div>
@@ -339,16 +429,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                 aria-describedby="set-effects-note"
                 className="grid grid-cols-3 gap-1 p-1 rounded bg-black/40 border border-white/10"
               >
-                {EFFECTS.map((o) => {
+                {EFFECTS.map((o, idx) => {
                   const on = s.screenEffects === o.value;
                   return (
                     <button
                       key={o.value}
+                      type="button"
                       role="radio"
                       aria-checked={on}
                       onClick={() => settings.set({ screenEffects: o.value })}
+                      onKeyDown={(e) => handleRadioGroupKeyDown(e, EFFECTS, idx, (v) => settings.set({ screenEffects: v }))}
                       // Selected reads by shape as well as color: a check, a ring and heavier type.
-                      className={`py-2 px-1 rounded text-xs sm:text-sm transition-colors inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
+                      className={`py-2 px-1 rounded text-xs sm:text-sm inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
                         on
                           ? 'bg-g-line text-g-line-ink font-black ring-2 ring-inset ring-g-line-ink/40'
                           : 'text-cream font-semibold hover:bg-white/10 active:translate-y-px'
@@ -361,7 +453,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                 })}
               </div>
               <p id="set-effects-note" className="mt-1.5 text-xs text-dim leading-snug">
-                Screen tearing, breathing and heartbeat line. {effectsNote}
+                Screen tearing, flashing, breathing and heartbeat line. {effectsNote}
               </p>
             </div>
             <Slider
@@ -384,6 +476,48 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
               display={effectsOn ? pct(s.headBob) : 'Off'}
               onChange={(v) => settings.set({ headBob: v })}
             />
+            <Check
+              label="Interaction aim assistance"
+              hint="Gently widens reticle targeting around nearby Echoes, gangway doors, and small car details."
+              checked={s.aimAssist}
+              onChange={(v) => settings.set({ aimAssist: v })}
+            />
+            <div>
+              <div id="set-hold-mode-label" className="text-sm text-cream font-semibold mb-1.5">
+                Flag &amp; restraint input
+              </div>
+              <div
+                role="radiogroup"
+                aria-labelledby="set-hold-mode-label"
+                aria-describedby="set-hold-mode-note"
+                className="grid grid-cols-2 gap-1 p-1 rounded bg-black/40 border border-white/10"
+              >
+                {HOLD_MODES.map((o, idx) => {
+                  const on = s.holdInteractionMode === o.value;
+                  return (
+                    <button
+                      key={o.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => settings.set({ holdInteractionMode: o.value })}
+                      onKeyDown={(e) => handleRadioGroupKeyDown(e, HOLD_MODES, idx, (v) => settings.set({ holdInteractionMode: v }))}
+                      className={`py-2 px-2 rounded text-xs sm:text-sm inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
+                        on
+                          ? 'bg-g-line text-g-line-ink font-black ring-2 ring-inset ring-g-line-ink/40'
+                          : 'text-cream font-semibold hover:bg-white/10 active:translate-y-px'
+                      }`}
+                    >
+                      {on && <CheckIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      {o.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <p id="set-hold-mode-note" className="mt-1.5 text-xs text-dim leading-snug">
+                Toggle lets a single press or tap latch Flag, Restraint hold, and EVP recording without holding the button down.
+              </p>
+            </div>
             <div>
               <div id="set-sub-size-label" className="text-sm text-cream font-semibold mb-1.5">
                 Subtitle size
@@ -391,17 +525,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
               <div
                 role="radiogroup"
                 aria-labelledby="set-sub-size-label"
-                className="grid grid-cols-2 gap-1 p-1 rounded bg-black/40 border border-white/10"
+                className="grid grid-cols-3 gap-1 p-1 rounded bg-black/40 border border-white/10"
               >
-                {SUBTITLE_SIZES.map((o) => {
+                {SUBTITLE_SIZES.map((o, idx) => {
                   const on = s.subtitleSize === o.value;
                   return (
                     <button
                       key={o.value}
+                      type="button"
                       role="radio"
                       aria-checked={on}
                       onClick={() => settings.set({ subtitleSize: o.value })}
-                      className={`py-2 px-2 rounded text-xs sm:text-sm transition-colors inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
+                      onKeyDown={(e) => handleRadioGroupKeyDown(e, SUBTITLE_SIZES, idx, (v) => settings.set({ subtitleSize: v }))}
+                      className={`py-2 px-2 rounded text-xs sm:text-sm inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
                         on
                           ? 'bg-g-line text-g-line-ink font-black ring-2 ring-inset ring-g-line-ink/40'
                           : 'text-cream font-semibold hover:bg-white/10 active:translate-y-px'
@@ -422,7 +558,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
             />
             <Check
               label="Visual audio cues"
-              hint="Show compact text cues for door chimes, brake squeal, passing trains, and distant knocks."
+              hint="Show compact text cues for door chimes, brake squeal, passing trains, whispers, and distant knocks."
               checked={s.visualAudioCues}
               onChange={(v) => settings.set({ visualAudioCues: v })}
             />
@@ -437,6 +573,24 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                 }}
               />
             )}
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                data-testid="reset-accessibility"
+                onClick={() => {
+                  settings.resetAccessibility();
+                  setA11yNote('Accessibility settings restored to defaults.');
+                }}
+                className="tap px-3 py-1.5 rounded border border-white/20 hover:border-g-line text-xs font-bold text-cream transition-colors"
+              >
+                Reset accessibility defaults
+              </button>
+              {a11yNote && (
+                <p role="status" className="text-xs text-g-line font-semibold">
+                  {a11yNote}
+                </p>
+              )}
+            </div>
           </Section>
 
           <Section title="Display">
@@ -458,7 +612,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                       role="radio"
                       aria-checked={on}
                       onClick={() => settings.set({ graphicsQuality: o.value })}
-                      className={`py-2 px-1 rounded text-xs sm:text-sm transition-colors inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
+                      className={`py-2 px-1 rounded text-xs sm:text-sm inline-flex items-center justify-center gap-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream ${
                         on
                           ? 'bg-g-line text-g-line-ink font-black ring-2 ring-inset ring-g-line-ink/40'
                           : 'text-cream font-semibold hover:bg-white/10 active:translate-y-px'
@@ -548,8 +702,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                 ref={fileInputRef}
                 type="file"
                 accept="application/json,.json"
-                aria-label="Import Last Local save backup"
-                className="sr-only"
+                tabIndex={-1}
+                aria-hidden="true"
+                className="hidden"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   e.target.value = '';

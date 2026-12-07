@@ -7,38 +7,53 @@
  * 4. Endings & Achievements (8 escape endings + career investigation badges)
  */
 import React, { useState } from 'react';
-import { X, Volume2, ShieldCheck, Eye, Award, Image as ImageIcon, Radio, CheckCircle2, Lock } from 'lucide-react';
+import { X, Eye, Award, Image as ImageIcon, Radio, CheckCircle2, Lock, Bookmark, FileText, ArrowLeft, Clock } from 'lucide-react';
 import { GameEngine } from '../game/gameState';
 import { PSYCH_CLASS, PSYCH_ENTRIES, PSYCH_IDS, entryState, loadArchive } from '../game/psychLog';
 import { EVP_SIGNALS, loadEvpArchive, transcriptOf, titleOf, EvpTape } from '../game/evpManager';
 import { ENDINGS, ENDING_IDS, loadEndingsArchive, endingText } from '../game/endings';
 import { loadPersistentPolaroids, polaroidManager } from '../game/polaroidManager';
 import { ACHIEVEMENTS, ACHIEVEMENT_IDS, loadAchievements } from '../game/achievements';
+import { ECHOES, ECHO_CATEGORY_LABELS, countDiscoveredEchoes, loadEchoArchive } from '../game/echoes';
+import { formatDuration, formatTimestamp, loadRideReports, type RideReport } from '../game/rideReports';
 import { TapePlayButton } from './TapePlayButton';
+import { RideReportDetails } from './RideReportDetails';
 import { Overlay } from '../ui/Overlay';
 import { PolaroidPhoto } from '../types';
 import { StatusChip } from '../ui/StatusChip';
 
+export type CaseFilesTab = 'anomalies' | 'echoes' | 'reports' | 'polaroids' | 'tapes' | 'endings';
+
 interface CaseFilesModalProps {
   engine?: GameEngine;
   onClose: () => void;
-  initialTab?: 'anomalies' | 'polaroids' | 'tapes' | 'endings';
+  initialTab?: CaseFilesTab;
 }
+
+const CASE_TABS: readonly CaseFilesTab[] = ['anomalies', 'echoes', 'reports', 'polaroids', 'tapes', 'endings'];
 
 export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
   engine,
   onClose,
   initialTab = 'anomalies',
 }) => {
-  const [activeTab, setActiveTab] = useState<'anomalies' | 'polaroids' | 'tapes' | 'endings'>(initialTab);
+  const [activeTab, setActiveTab] = useState<CaseFilesTab>(initialTab);
   const [statusFilter, setStatusFilter] = useState<'all' | 'documented' | 'unconfirmed' | 'redacted'>('all');
   const [routeFilter, setRouteFilter] = useState<'all' | 'G' | 'L' | '7'>('all');
+  const [echoCarFilter, setEchoCarFilter] = useState<'all' | 0 | 1 | 2>('all');
   const [selectedPhoto, setSelectedPhoto] = useState<PolaroidPhoto | null>(null);
+  const [selectedReport, setSelectedReport] = useState<RideReport | null>(null);
+  const tabRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
   // Esc closes an enlarged print first (its own Overlay is on top), then the Case Files.
 
   // What's saved on this device (the last ride's result only exists after a ride ends).
   const archive = loadArchive();
   const documentedCount = PSYCH_IDS.filter((id) => entryState(archive[id]) === 'documented').length;
+
+  const echoArchive = loadEchoArchive();
+  const echoCount = countDiscoveredEchoes(echoArchive);
+
+  const rideReports = loadRideReports();
 
   const evpArchive = loadEvpArchive();
   const tapeCount = Object.keys(evpArchive).length;
@@ -62,6 +77,20 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
   const achievements = loadAchievements();
   const unlockedAchievementsCount = ACHIEVEMENT_IDS.filter((id) => !!achievements[id]).length;
 
+  const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % CASE_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + CASE_TABS.length) % CASE_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = CASE_TABS.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const nextTab = CASE_TABS[nextIdx];
+      setActiveTab(nextTab);
+      tabRefs.current[nextTab]?.focus();
+    }
+  };
+
   return (
     <>
     <Overlay
@@ -72,6 +101,8 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
       backdropClassName="bg-black/85 backdrop-blur-md"
       panelClassName="bg-paper text-paper-ink rounded-sm border border-paper-faint"
       bodyClassName="p-4 sm:p-6"
+      bodyTabIndex={0}
+      bodyAriaLabel="Case Files content"
       testId="case-files"
       header={
         <>
@@ -87,11 +118,13 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
             <h2 id="case-files-title" className="text-fluid-2xl font-black uppercase tracking-tight leading-none">
               Case Files
             </h2>
-            {/* 4-up stat row, 2×2 on phones: no separators to strand at a line start */}
-            <dl className="mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-paper-ink">
+            {/* Summary stat row */}
+            <dl className="mt-2.5 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-1.5 text-paper-ink">
               {(
                 [
                   ['anomalies', 'Anomalies', `${documentedCount}/13`],
+                  ['echoes', 'Echoes', `${echoCount}/${ECHOES.length}`],
+                  ['reports', 'Reports', `${rideReports.length}`],
                   ['tapes', 'Tapes', `${tapeCount}/${EVP_SIGNALS.length}`],
                   ['endings', 'Endings', `${endingCount}/8`],
                   ['badges', 'Badges', `${unlockedAchievementsCount}/${ACHIEVEMENT_IDS.length}`],
@@ -115,36 +148,46 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
           </button>
         </div>
 
-        {/* Tab Navigation: 2×2 on phones, one row from 640px, with short labels so none clip */}
+        {/* Tab Navigation: 2×3 on phones, 3×2 on small tablets, one row on wide screens; Arrow keys supported */}
         <div
           role="tablist"
           aria-label="Case Files sections"
-          className="grid grid-cols-2 sm:grid-cols-4 gap-px px-4 sm:px-6 pt-2 border-b border-paper-line bg-paper-2 relative z-10"
+          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-px px-4 sm:px-6 pt-2 border-b border-paper-line bg-paper-2 relative z-10"
         >
           {(
             [
               ['anomalies', 'Anomalies', `${documentedCount}/13`, Eye],
+              ['echoes', 'Echoes', `${echoCount}/${ECHOES.length}`, Bookmark],
+              ['reports', 'Reports', `${rideReports.length}`, FileText],
               ['polaroids', 'Polaroids', `${allPhotos.length}`, ImageIcon],
               ['tapes', 'Tapes', `${tapeCount}`, Radio],
               ['endings', 'Endings', `${endingCount}/8`, Award],
             ] as const
-          ).map(([id, label, count, Icon]) => {
+          ).map(([id, label, count, Icon], idx) => {
             const on = activeTab === id;
             return (
               <button
                 key={id}
+                ref={(el) => {
+                  tabRefs.current[id] = el;
+                }}
                 role="tab"
                 id={`cf-tab-${id}`}
+                tabIndex={on ? 0 : -1}
                 aria-selected={on}
                 aria-controls="cf-panel"
-                onClick={() => setActiveTab(id)}
-                className={`tap min-w-0 px-2 py-2 text-xs uppercase tracking-wider border-b-2 transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
-                  on ? 'border-paper-ink text-paper-ink font-black bg-paper' : 'border-transparent text-paper-mute font-bold hover:text-paper-ink'
+                onClick={() => {
+                  setActiveTab(id);
+                  if (id !== 'reports') setSelectedReport(null);
+                }}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className={`tap min-w-0 px-2 py-2 text-xs uppercase tracking-wider border-b-2 whitespace-nowrap inline-flex items-center justify-center gap-1 ${
+                  on ? 'border-paper-ink text-paper-ink font-black bg-paper' : 'border-transparent text-paper-dim font-bold hover:text-paper-ink'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>{label}</span>
-                <span className="font-mono text-3xs tabular-nums opacity-80">{count}</span>
+                <span className="font-mono text-3xs tabular-nums">{count}</span>
               </button>
             );
           })}
@@ -305,7 +348,197 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
             </div>
           )}
 
-          {/* TAB 2: POLAROID GALLERY */}
+          {/* TAB 2: ECHOES (13 Optional Environmental Discoveries across Cars A, B, C) */}
+          {activeTab === 'echoes' && (
+            <div className="space-y-4" data-testid="cf-echoes-panel">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-paper-line">
+                <div>
+                  <h3 className="font-black text-sm uppercase tracking-tight text-paper-ink">
+                    Environmental Echoes ({echoCount} of {ECHOES.length} Discovered)
+                  </h3>
+                  <p className="text-xs text-paper-dim mt-0.5">
+                    Optional objects, notes, and maintenance records left across Cars A, B, and C. Never affects scoring or endings.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1" role="group" aria-label="Filter Echoes by subway car">
+                  {(
+                    [
+                      ['all', 'All Cars'],
+                      [0, 'Car A'],
+                      [1, 'Car B'],
+                      [2, 'Car C'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={String(val)}
+                      type="button"
+                      onClick={() => setEchoCarFilter(val)}
+                      aria-pressed={echoCarFilter === val}
+                      className={`tap px-2.5 py-1 rounded-sm font-mono text-3xs uppercase tracking-wider transition-colors ${
+                        echoCarFilter === val
+                          ? 'bg-paper-ink text-cream font-black'
+                          : 'bg-paper-2 text-paper-dim hover:text-paper-ink font-bold'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div
+                className="h-1.5 rounded-sm bg-paper-line overflow-hidden"
+                role="img"
+                aria-label={`${echoCount} of ${ECHOES.length} Echoes discovered`}
+              >
+                <div
+                  className="h-full bg-g-deep transition-all duration-300"
+                  style={{ width: `${(echoCount / ECHOES.length) * 100}%` }}
+                />
+              </div>
+
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {ECHOES.filter((e) => echoCarFilter === 'all' || e.carIndex === echoCarFilter).map((echo) => {
+                  const rec = echoArchive[echo.id];
+                  const found = !!rec;
+                  return (
+                    <li
+                      key={echo.id}
+                      data-testid={`echo-card-${echo.id}`}
+                      data-discovered={found ? 'true' : 'false'}
+                      className={`p-3 rounded-sm border ${
+                        found
+                          ? 'bg-white/75 border-paper-ink/40 text-paper-ink'
+                          : 'bg-black/5 border-dashed border-paper-line text-paper-dim'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                        <span className="font-mono text-4xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-paper-2 border border-paper-line text-paper-ink">
+                          {echo.carLabel} · {ECHO_CATEGORY_LABELS[echo.category]}
+                        </span>
+                        {found ? (
+                          <span className="inline-flex items-center gap-1 font-mono text-4xs font-bold text-g-deep">
+                            <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                            ARCHIVED
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-mono text-4xs font-bold text-paper-dim">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            UNDISCOVERED
+                          </span>
+                        )}
+                      </div>
+                      {found ? (
+                        <>
+                          <h4 className="font-extrabold text-sm text-paper-ink">{echo.title}</h4>
+                          <p className="font-mono text-3xs text-paper-dim mt-0.5">{echo.where}</p>
+                          <p className="mt-1.5 text-xs leading-relaxed text-[#2b2d26]">{echo.body}</p>
+                          {(rec.routeId || rec.stopName) && (
+                            <p className="mt-1.5 font-mono text-4xs text-paper-dim">
+                              Found {rec.routeId ? `on ${rec.routeId} Line` : ''}
+                              {rec.stopName ? ` near ${rec.stopName}` : ''}
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <h4 className="font-bold text-xs text-paper-dim italic mt-1">Unexamined object in {echo.carLabel}</h4>
+                          <p className="mt-1 text-2xs leading-snug text-paper-dim">
+                            Look under benches, along window ledges, and near the bulkheads while riding.
+                          </p>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          {/* TAB 3: ARCHIVED POST-RIDE REPORTS */}
+          {activeTab === 'reports' && (
+            <div className="space-y-4" data-testid="cf-reports-panel">
+              {selectedReport ? (
+                <div className="space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedReport(null)}
+                    className="tap inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-paper-2 border border-paper-line hover:border-paper-ink text-xs font-bold text-paper-ink"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    Back to archived journeys
+                  </button>
+                  <RideReportDetails report={selectedReport} standalone />
+                </div>
+              ) : rideReports.length === 0 ? (
+                <div className="py-12 text-center text-paper-mute">
+                  <FileText className="w-10 h-10 mx-auto mb-2 opacity-50" aria-hidden="true" />
+                  <p className="font-bold text-sm">No archived ride reports yet</p>
+                  <p className="text-xs mt-1">
+                    Complete a full Story Mode ride to archive its stop-by-stop journey report here.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-paper-line">
+                    <h3 className="font-black text-sm uppercase tracking-tight text-paper-ink">
+                      Completed Story Mode Journeys ({rideReports.length})
+                    </h3>
+                    <span className="font-mono text-3xs text-paper-dim">Newest first (up to 20 kept)</span>
+                  </div>
+                  <ul className="space-y-2">
+                    {rideReports.map((rep) => {
+                      const totalA = rep.anomalies.caught + rep.anomalies.missed;
+                      return (
+                        <li key={rep.id}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedReport(rep)}
+                            data-testid={`archived-report-${rep.id}`}
+                            className="tap w-full p-3 rounded-sm border border-paper-line bg-white/75 hover:border-paper-ink hover:bg-white text-left transition-all"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="px-1.5 py-0.5 rounded bg-paper-ink text-cream font-mono text-3xs font-black">
+                                  {rep.routeId}
+                                </span>
+                                <strong className="text-sm text-paper-ink truncate">{rep.endingTitle}</strong>
+                                {rep.nightmare && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#7a1f14] text-[#ffd9d2] font-mono text-4xs font-bold">
+                                    NIGHTMARE
+                                  </span>
+                                )}
+                              </div>
+                              <span className="font-mono text-3xs text-paper-dim shrink-0">
+                                {formatTimestamp(rep.completedAt)}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 font-mono text-3xs text-paper-dim">
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="w-3 h-3" aria-hidden="true" />
+                                {formatDuration(rep.durationSec)}
+                              </span>
+                              <span>Sanity {rep.sanity.retainedPct}%</span>
+                              <span>Peak Sus {rep.suspicion.peak}</span>
+                              <span>
+                                Anomalies {rep.anomalies.caught}/{totalA}
+                              </span>
+                              <span>Echoes {rep.echoes.length}</span>
+                              <span>
+                                Evidence {rep.evidence.polaroidsTaken}P / {rep.evidence.evpTapesRecorded}T
+                              </span>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: POLAROID GALLERY */}
           {activeTab === 'polaroids' && (
             <div className="space-y-5">
               {allPhotos.length === 0 ? (
@@ -325,7 +558,8 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
                       )}
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         {storyPhotos.map((photo) => (
-                          <div
+                          <button
+                            type="button"
                             key={photo.id}
                             onClick={() => setSelectedPhoto(photo)}
                             className="cursor-pointer bg-[#f7f5ed] p-2 rounded shadow-md border border-paper-line hover:border-paper-ink hover:shadow-lg transition-all text-center group"
@@ -350,7 +584,7 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
                             <div className="text-2xs font-bold text-paper-ink truncate mt-0.5">
                               {photo.hasAnomalyInFrustum ? photo.anomalyName || 'Anomaly Caught' : 'Standard Car'}
                             </div>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </section>
@@ -363,7 +597,8 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
                       </h3>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         {freePlayPhotos.map((photo) => (
-                          <div
+                          <button
+                            type="button"
                             key={photo.id}
                             onClick={() => setSelectedPhoto(photo)}
                             className="cursor-pointer bg-[#f7f5ed] p-2 rounded shadow-md border border-dashed border-paper-line hover:border-paper-ink transition-all text-center group"
@@ -385,7 +620,7 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
                             <div className="text-2xs font-bold text-paper-dim truncate mt-0.5">
                               Free Play Snapshot
                             </div>
-                          </div>
+                          </button>
                         ))}
                       </div>
                     </section>
