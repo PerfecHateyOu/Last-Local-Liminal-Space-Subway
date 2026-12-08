@@ -32,11 +32,11 @@ test.describe('Psychological Log', () => {
   });
 
   test('Stop 10 never repeats one, even when every random pick lands on the same anomaly', async ({ game }) => {
-    // With Math.random pinned to 0, the forced parent anomaly is Mom's face and every Critical
+    // With G.random pinned to 0, the forced parent anomaly is Mom's face and every Critical
     // pick is Mom's face too, which used to give up re-rolling and plan it twice.
-    const r = await game(`toTier(5, 3); const rnd = Math.random; Math.random = () => 0;
+    const r = await game(`toTier(5, 3); const rnd = G.random; G.random = () => 0;
       try { G.Q = []; G.startSegment(9); return G.active.map((a) => a.id); }
-      finally { Math.random = rnd; G.active.forEach((a) => a.revert()); G.active = []; }`);
+      finally { G.random = rnd; G.active.forEach((a) => a.revert()); G.active = []; }`);
     expect(r).toHaveLength(2);
     expect(new Set(r).size).toBe(2);
     expect(r).toContain('momface');

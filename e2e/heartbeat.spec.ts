@@ -24,9 +24,9 @@ test.describe('heartbeat', () => {
   test('rate per tier, irregular only at low sanity, thump only at Critical', async ({ game }) => {
     const rates = await game(`G.Q = []; window.__thumps = 0; const o = A.thump.bind(A); A.thump = (p) => { window.__thumps++; o(p); };
       const out = [];
-      const random = Math.random;
+      const random = G.random;
       let jitterSample = 0;
-      Math.random = () => (++jitterSample % 2 ? 0.25 : 0.75);
+      G.random = () => (++jitterSample % 2 ? 0.25 : 0.75);
       try {
         for (const [t, san] of [[0, 100], [1, 60], [2, 25], [3, 5]]) {
           toTier(san, t); G.heartBpm = [64, 82, 102, 118][t]; G.heartBeats = []; window.__thumps = 0; G.heartNextAt = G.GT;
@@ -46,7 +46,7 @@ test.describe('heartbeat', () => {
           const sd = Math.sqrt(iv.reduce((a, x) => a + (x - mean) ** 2, 0) / iv.length);
           out.push({ bpm: 60 / mean, irregular: (sd / mean) * 100, beats: beats.length, thumps: window.__thumps });
         }
-      } finally { Math.random = random; }
+      } finally { G.random = random; }
       return out;`);
     const want = [64, 82, 102, 118];
     rates.forEach((r: any, i: number) => {

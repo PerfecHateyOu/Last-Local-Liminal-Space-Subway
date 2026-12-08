@@ -45,9 +45,9 @@ test.describe('Nightmare mode', () => {
   });
 
   test('a parent who isn’t watching is likelier to turn and look', async ({ game }) => {
-    const r = await game(`ride(2); const real = Math.random; const mom = G.carBuilder.parents[0], dad = G.carBuilder.parents[1];
+    const r = await game(`ride(2); const real = G.random; const mom = G.carBuilder.parents[0], dad = G.carBuilder.parents[1];
       const tryLook = (nm) => { G.nightmare = nm; [mom, dad].forEach((p) => { p.force = false; p.mode = 'phone'; p.until = 0; p.holdUntil = 0; });
-        dad.until = G.GT + 100; Math.random = () => 0.7; G.updateParents(0.016, true); Math.random = real; return mom.mode; };
+        dad.until = G.GT + 100; G.random = () => 0.7; G.updateParents(0.016, true); G.random = real; return mom.mode; };
       const out = { normal: tryLook(false), nightmare: tryLook(true) }; G.nightmare = false; return out;`);
     expect(r.normal).not.toBe('player');
     expect(r.nightmare).toBe('player');

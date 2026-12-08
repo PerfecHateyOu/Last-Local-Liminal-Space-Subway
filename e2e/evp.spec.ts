@@ -262,11 +262,11 @@ test.describe('Tape playback', () => {
 
   test('unwatched, it may make a parent turn toward the sound', async ({ game }) => {
     const r = await game(`ride(${TO_7}); G.seg._masks = []; ${LOOK_AWAY} ${HAS_TAPE}
-      const real = Math.random;
-      Math.random = () => 0.99; G.playTape('passenger-hoyt'); advance(1); const quiet = G.carBuilder.parents.filter((p) => p.mode === 'player').length;
+      const real = G.random;
+      G.random = () => 0.99; G.playTape('passenger-hoyt'); advance(1); const quiet = G.carBuilder.parents.filter((p) => p.mode === 'player').length;
       G.stopTape(); ${LOOK_AWAY}
-      Math.random = () => 0.1; G.playTape('passenger-hoyt'); advance(1); const turned = G.carBuilder.parents.filter((p) => p.mode === 'player').length;
-      Math.random = real; G.stopTape(); return { quiet, turned };`);
+      G.random = () => 0.1; G.playTape('passenger-hoyt'); advance(1); const turned = G.carBuilder.parents.filter((p) => p.mode === 'player').length;
+      G.random = real; G.stopTape(); return { quiet, turned };`);
     expect(r).toEqual({ quiet: 0, turned: 1 });
   });
 
