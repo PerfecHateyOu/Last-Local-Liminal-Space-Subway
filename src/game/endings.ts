@@ -10,6 +10,7 @@
  */
 import { offRecord } from './practice';
 import { safeReadJson, safeWriteJson } from './saveManager';
+import { normalizeEndings } from './saveShapes';
 import type { GameEngine } from './gameState';
 import { evp } from './evpManager';
 import { SUS } from '../constants';
@@ -187,34 +188,12 @@ export interface EndingArchiveEntry {
 
 export type EndingsArchive = Partial<Record<EndingId, EndingArchiveEntry>>;
 
-function normalizeEndingEntry(id: EndingId, raw: unknown): EndingArchiveEntry | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const rec = raw as Record<string, unknown>;
-  const discoveredAt =
-    typeof rec.discoveredAt === 'number' && Number.isFinite(rec.discoveredAt)
-      ? rec.discoveredAt
-      : typeof rec.first === 'number' && Number.isFinite(rec.first)
-        ? rec.first
-        : Date.now();
-  const count =
-    typeof rec.count === 'number' && Number.isFinite(rec.count) && rec.count > 0
-      ? Math.floor(rec.count)
-      : 1;
-  return { id, discoveredAt, count };
-}
-
 export function loadEndingsArchive(): EndingsArchive {
-  const rawPrimary = safeReadJson<unknown>(ENDINGS_ARCHIVE_KEY, null);
-  const parsed = rawPrimary ?? safeReadJson<unknown>(LEGACY_ENDINGS_ARCHIVE_KEY, null);
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-  const record = parsed as Record<string, unknown>;
-  // Keep only endings that still exist, normalizing any legacy `{ first, count }` entries.
-  const out: EndingsArchive = {};
-  for (const id of ENDING_IDS) {
-    const normalized = normalizeEndingEntry(id, record[id]);
-    if (normalized) out[id] = normalized;
-  }
-  return out;
+  return normalizeEndings(
+    safeReadJson<unknown>(ENDINGS_ARCHIVE_KEY, null),
+    safeReadJson<unknown>(LEGACY_ENDINGS_ARCHIVE_KEY, null),
+    Date.now()
+  );
 }
 
 export function recordEndingToArchive(id: EndingId): EndingsArchive {

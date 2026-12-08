@@ -14,6 +14,7 @@
  */
 
 import { sanitizeRideReports } from './rideReportSchema';
+import { hasUnsafeObjectKey, isValidSavePayload, normalizeEndings } from './saveShapes';
 
 export const SAVE_SCHEMA_VERSION = 1;
 export const SAVE_META_KEY = 'gtrain-save-meta';
@@ -163,8 +164,42 @@ export function ensureSaveCompatibility(
 
   readOnlyMode = false;
 
-  // Already migrated cleanly: idempotent fast path
+  const repairEndings = () => {
+    const primary = safeReadJson<unknown>('gtrain-endings', null, storage);
+    const legacy = safeReadJson<unknown>('courtSq_endingsArchive', null, storage);
+    const endings = normalizeEndings(primary, legacy, now);
+    if (Object.keys(endings).length) {
+      const stored =
+        primary && typeof primary === 'object' && !Array.isArray(primary)
+          ? (primary as Record<string, unknown>)
+          : {};
+      const next: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(stored)) {
+        if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+          next[k] = v;
+        }
+      }
+      Object.assign(next, endings);
+      const merged = JSON.stringify(next);
+      if (JSON.stringify(primary) !== merged) {
+        storage.setItem('gtrain-endings', merged);
+      }
+    }
+  };
+
+  // Already migrated cleanly: idempotent fast path (also repairs legacy `{ first, count }` shapes
+  // written by pre-fix schema-v1 migrations without disturbing healthy sibling keys).
   if (existingMeta && existingMeta.version === SAVE_SCHEMA_VERSION && existingMeta.status === 'ready') {
+    try {
+      repairEndings();
+    } catch (err) {
+      return {
+        status: isQuotaError(err) ? 'quota_error' : 'storage_unavailable',
+        version: SAVE_SCHEMA_VERSION,
+        readOnly: false,
+        corruptKeys: [],
+      };
+    }
     return { status: 'up_to_date', version: SAVE_SCHEMA_VERSION, readOnly: false, corruptKeys: [] };
   }
 
@@ -203,46 +238,14 @@ export function ensureSaveCompatibility(
 
   // Non-destructively fold legacy courtSq_endingsArchive into gtrain-endings using canonical EndingArchiveEntry shape
   try {
-    const legacyEndingsRaw = storage.getItem('courtSq_endingsArchive');
-    if (legacyEndingsRaw) {
-      const legacyParsed = JSON.parse(legacyEndingsRaw);
-      if (legacyParsed && typeof legacyParsed === 'object' && !Array.isArray(legacyParsed)) {
-        const rawCurrent = safeReadJson<unknown>('gtrain-endings', {}, storage);
-        const currentEndings: Record<string, unknown> =
-          rawCurrent && typeof rawCurrent === 'object' && !Array.isArray(rawCurrent)
-            ? (rawCurrent as Record<string, unknown>)
-            : {};
-        const merged: Record<string, unknown> = { ...currentEndings };
-        let changed = false;
-        for (const [id, entry] of Object.entries(legacyParsed as Record<string, unknown>)) {
-          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-          const rec = entry as Record<string, unknown>;
-          const prev = merged[id];
-          if (!prev) {
-            const discoveredAt =
-              typeof rec.discoveredAt === 'number' && Number.isFinite(rec.discoveredAt)
-                ? rec.discoveredAt
-                : typeof rec.first === 'number' && Number.isFinite(rec.first)
-                  ? rec.first
-                  : now;
-            const count =
-              typeof rec.count === 'number' && Number.isFinite(rec.count) && rec.count > 0
-                ? Math.floor(rec.count)
-                : 1;
-            merged[id] = { id, discoveredAt, count };
-            changed = true;
-          }
-        }
-        if (changed) {
-          storage.setItem('gtrain-endings', JSON.stringify(merged));
-        }
-      }
-    }
+    repairEndings();
   } catch (err) {
-    if (isQuotaError(err)) {
-      return { status: 'quota_error', version: existingMeta?.version ?? 0, readOnly: false, corruptKeys };
-    }
-    // Corrupt legacy endings key already captured in corruptKeys; continue safely
+    return {
+      status: isQuotaError(err) ? 'quota_error' : 'storage_unavailable',
+      version: existingMeta?.version ?? 0,
+      readOnly: false,
+      corruptKeys,
+    };
   }
 
   // Finalize ready marker (legacy keys remain readable and intact for backward compatibility)
@@ -366,6 +369,7 @@ export function importSaveBundle(
 
   const bundle = parsed as Record<string, unknown>;
   if (
+    hasUnsafeObjectKey(bundle.data) ||
     bundle.app !== 'last-local' ||
     typeof bundle.schemaVersion !== 'number' ||
     !Number.isInteger(bundle.schemaVersion) ||
@@ -409,6 +413,13 @@ export function importSaveBundle(
         continue;
       }
       payload = sanitized;
+    } else if (!isValidSavePayload(key, val)) {
+      return {
+        ok: false,
+        restoredKeys: 0,
+        error: 'invalid_format',
+        message: `Backup contains malformed data for ${key}. Existing progress was not changed.`,
+      };
     }
     try {
       incomingEntries.push([key, JSON.stringify(payload)]);
@@ -434,22 +445,35 @@ export function importSaveBundle(
 
   // Snapshot current state for transactional rollback on mid-write failure
   const snapshot = new Map<string, string | null>();
-  for (const key of LEGACY_DATA_KEYS) {
-    try {
-      snapshot.set(key, storage.getItem(key));
-    } catch {
-      snapshot.set(key, null);
-    }
-  }
   try {
+    for (const key of LEGACY_DATA_KEYS) {
+      snapshot.set(key, storage.getItem(key));
+    }
     snapshot.set(SAVE_META_KEY, storage.getItem(SAVE_META_KEY));
   } catch {
-    snapshot.set(SAVE_META_KEY, null);
+    return {
+      ok: false,
+      restoredKeys: 0,
+      error: 'blocked',
+      message: 'Browser storage could not be read. Existing progress was not changed.',
+    };
+  }
+
+  const existingMeta = safeReadJson<SaveMetaEnvelope | null>(SAVE_META_KEY, null, storage);
+  if (existingMeta && typeof existingMeta.version === 'number' && existingMeta.version > SAVE_SCHEMA_VERSION) {
+    readOnlyMode = true;
+    return {
+      ok: false,
+      restoredKeys: 0,
+      error: 'readonly',
+      message: 'Save storage is in read-only safe mode for a newer schema version.',
+    };
   }
 
   const rollback = () => {
     for (const [k, prev] of snapshot.entries()) {
       try {
+        if (storage.getItem(k) === prev) continue;
         if (prev === null) storage.removeItem(k);
         else storage.setItem(k, prev);
       } catch {
@@ -464,13 +488,16 @@ export function importSaveBundle(
     }
     // Re-run compatibility marker so migrated metadata stays consistent
     const compat = ensureSaveCompatibility(storage, now);
-    if (compat.status === 'quota_error') {
+    if (compat.status === 'quota_error' || compat.status === 'storage_unavailable') {
+      const full = compat.status === 'quota_error';
       rollback();
       return {
         ok: false,
         restoredKeys: 0,
-        error: 'quota',
-        message: 'Storage is full. Import cancelled and previous progress restored.',
+        error: full ? 'quota' : 'blocked',
+        message: full
+          ? 'Storage is full. Import cancelled and previous progress restored.'
+          : 'Browser storage blocked the import. Previous progress was restored.',
       };
     }
     return {
