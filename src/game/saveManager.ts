@@ -281,11 +281,44 @@ export interface SaveImportResult {
   ok: boolean;
   restoredKeys: number;
   droppedRideReports?: number;
+  skippedKeys?: string[];
   error?: 'invalid_json' | 'invalid_format' | 'unsupported_version' | 'readonly' | 'quota' | 'blocked';
   message: string;
 }
 
 const ALLOWED_BACKUP_KEYS = new Set<string>(LEGACY_DATA_KEYS);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isObjectRecordMap(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  return Object.values(value).every((entry) => isPlainObject(entry));
+}
+
+function isObjectArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every((entry) => isPlainObject(entry));
+}
+
+function isValidBackupKeyValue(key: string, value: unknown): boolean {
+  switch (key) {
+    case 'gtrain-runs':
+    case 'gtrain-polaroids':
+      return isObjectArray(value);
+    case 'gtrain-psychlog':
+    case 'gtrain-tapes':
+    case 'gtrain-endings':
+    case 'courtSq_endingsArchive':
+    case 'gtrain-achievements':
+    case 'gtrain-echoes':
+      return isObjectRecordMap(value);
+    case 'gtrain-settings':
+      return isPlainObject(value);
+    default:
+      return false;
+  }
+}
 
 /**
  * Exports all valid persistent Last Local keys into a portable versioned JSON bundle.
@@ -392,6 +425,7 @@ export function importSaveBundle(
   }
 
   const incomingEntries: Array<[string, string]> = [];
+  const skippedKeys: string[] = [];
   let droppedRideReports = 0;
   let malformedRideReportsKey = false;
   for (const [key, val] of Object.entries(bundle.data as Record<string, unknown>)) {
@@ -400,15 +434,20 @@ export function importSaveBundle(
     if (key === 'gtrain-ride-reports') {
       if (!Array.isArray(val)) {
         malformedRideReportsKey = true;
+        skippedKeys.push(key);
         continue;
       }
       const sanitized = sanitizeRideReports(val);
       droppedRideReports = Math.max(0, val.length - sanitized.length);
       if (val.length > 0 && sanitized.length === 0) {
         malformedRideReportsKey = true;
+        skippedKeys.push(key);
         continue;
       }
       payload = sanitized;
+    } else if (!isValidBackupKeyValue(key, val)) {
+      skippedKeys.push(key);
+      continue;
     }
     try {
       incomingEntries.push([key, JSON.stringify(payload)]);
@@ -422,13 +461,17 @@ export function importSaveBundle(
     }
   }
 
-  if (malformedRideReportsKey && incomingEntries.length === 0) {
+  if (skippedKeys.length > 0 && incomingEntries.length === 0) {
     return {
       ok: false,
       restoredKeys: 0,
-      droppedRideReports,
+      ...(droppedRideReports > 0 ? { droppedRideReports } : {}),
+      skippedKeys,
       error: 'invalid_format',
-      message: 'Backup contains only malformed ride report data. Existing progress was not changed.',
+      message:
+        malformedRideReportsKey && skippedKeys.length === 1
+          ? 'Backup contains only malformed ride report data. Existing progress was not changed.'
+          : 'Backup contains only malformed saved data. Existing progress was not changed.',
     };
   }
 
@@ -477,9 +520,10 @@ export function importSaveBundle(
       ok: true,
       restoredKeys: incomingEntries.length,
       ...(droppedRideReports > 0 ? { droppedRideReports } : {}),
+      ...(skippedKeys.length > 0 ? { skippedKeys } : {}),
       message:
-        droppedRideReports > 0 || malformedRideReportsKey
-          ? `Imported ${incomingEntries.length} saved ${incomingEntries.length === 1 ? 'record' : 'records'} (malformed ride report entries skipped).`
+        droppedRideReports > 0 || malformedRideReportsKey || skippedKeys.length > 0
+          ? `Imported ${incomingEntries.length} saved ${incomingEntries.length === 1 ? 'record' : 'records'} (malformed entries skipped).`
           : `Imported ${incomingEntries.length} saved ${incomingEntries.length === 1 ? 'record' : 'records'}.`,
     };
   } catch (err) {

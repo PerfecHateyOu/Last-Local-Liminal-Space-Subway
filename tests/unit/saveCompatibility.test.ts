@@ -358,4 +358,48 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(safeReadJson<Record<string, any>>('gtrain-psychlog', {}, mixedStore).adswap.caught).toBe(3);
     expect(safeReadJson<unknown[]>('gtrain-ride-reports', [], mixedStore)).toHaveLength(1);
   });
+
+  it('rejects or skips wrong-shaped backup values for all save keys without overwriting healthy progress', () => {
+    const store = new MemoryStorage();
+    seedLegacyFixture(store);
+    store.data.set('gtrain-runs', JSON.stringify([{ date: 1700000000000, san: 85 }]));
+    const originalTapes = store.getItem('gtrain-tapes');
+    const originalRuns = store.getItem('gtrain-runs');
+
+    // 1. Bundle with only wrong-shaped keys is rejected without mutating existing saves
+    const onlyWrongShape = {
+      app: 'last-local',
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      exportedAt: 1710000020000,
+      data: {
+        'gtrain-tapes': ['not-a-tape'],
+        'gtrain-runs': { corrupt: true },
+        'gtrain-settings': ['not-an-object'],
+      },
+    };
+    const rejected = importSaveBundle(JSON.stringify(onlyWrongShape), store, 1710000021000);
+    expect(rejected.ok).toBe(false);
+    expect(rejected.error).toBe('invalid_format');
+    expect(rejected.skippedKeys).toEqual(['gtrain-tapes', 'gtrain-runs', 'gtrain-settings']);
+    expect(store.getItem('gtrain-tapes')).toBe(originalTapes);
+    expect(store.getItem('gtrain-runs')).toBe(originalRuns);
+
+    // 2. Mixed bundle imports valid sibling keys and skips wrong-shaped keys while preserving existing data
+    const mixedWrongShape = {
+      app: 'last-local',
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      exportedAt: 1710000022000,
+      data: {
+        'gtrain-psychlog': { adswap: { seen: 9, caught: 8, first: 1700000000000 } },
+        'gtrain-tapes': ['not-a-tape'],
+        'gtrain-endings': { exposed: 'not-an-object' },
+      },
+    };
+    const partial = importSaveBundle(JSON.stringify(mixedWrongShape), store, 1710000023000);
+    expect(partial.ok).toBe(true);
+    expect(partial.restoredKeys).toBe(1);
+    expect(partial.skippedKeys).toEqual(['gtrain-tapes', 'gtrain-endings']);
+    expect(safeReadJson<Record<string, any>>('gtrain-psychlog', {}, store).adswap.caught).toBe(8);
+    expect(store.getItem('gtrain-tapes')).toBe(originalTapes);
+  });
 });
