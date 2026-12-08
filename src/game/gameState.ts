@@ -65,6 +65,7 @@ import {
   type EchoDef,
 } from './echoes';
 import { buildRideReport, RideEventCollector, saveRideReport, type RideReport } from './rideReports';
+import { buildNotebookPrintEntries, buildNotebookTapeEntries } from './serviceNotebook';
 import { unlockAchievement } from './achievements';
 import { setMaterialColor } from '../graphics/modelLoader';
 import { pushOutOfCircles, PERSON_KEEP_OUT, type KeepOutCircle } from './personKeepOut';
@@ -184,6 +185,7 @@ export class GameEngine {
   public readonly life = carLife;
   /** Deterministic ride seed partitioned into independent subsystem PRNG streams. */
   public rideSeed: number = 0x4c415354;
+  public rideId: string = '';
   private readonly randomStreams = new Map<RideRandomDomain, SeededRng>();
 
   public random(domain: RideRandomDomain): number {
@@ -748,6 +750,7 @@ export class GameEngine {
 
   public newGame(seed?: number) {
     this.rideSeed = typeof seed === 'number' ? seed >>> 0 : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 0x4c415354;
+    this.rideId = `ride_${Date.now()}_${(this.rideSeed >>> 0).toString(36)}`;
     this.randomStreams.clear();
     this.earlyArrivalCue.reset();
     this.ambientHorror.reset(this.ambientCallbacks, this.rideSeed);
@@ -1493,6 +1496,7 @@ export class GameEngine {
       stop: seg.stop,
       b: !!seg.b,
       name: routeManager.getStopName(seg.stop),
+      routeId: routeManager.routeId,
       anoms: [],
       fps: [],
       doors: null,
@@ -2216,7 +2220,9 @@ export class GameEngine {
       tone: this.resolvedEnding.id === 'eternal_commute' || this.resolvedEnding.id === 'exposed' || this.resolvedEnding.id === 'collapse' ? 'bad' : 'good',
     });
     const storyRidePhotos = polaroidManager.photos.filter((p) => p.source !== 'freeplay');
+    const reportId = this.rideId || `ride_${completedAt}_${Math.round(this.GT * 10)}`;
     const report = buildRideReport({
+      id: reportId,
       completedAt,
       routeId: routeManager.routeId,
       routeName: routeManager.activeRoute.name,
@@ -2250,6 +2256,10 @@ export class GameEngine {
       echoes: this.rideEchoes.list(),
       decisions: this.rideCollector.decisions,
       events: this.rideCollector.events,
+      notebook: {
+        prints: buildNotebookPrintEntries(storyRidePhotos, reportId),
+        tapes: buildNotebookTapeEntries(evp.tapes, routeManager.routeId),
+      },
     });
     this.lastRideReport = report;
     saveRideReport(report);
@@ -3547,7 +3557,13 @@ export class GameEngine {
             forceOffRecord: this.freePlay,
           });
 
-    const rideEntry = this.rideEchoes.record(def, { stop: stopLabel, t: this.GT, isNew: res.isNew });
+    const rideEntry = this.rideEchoes.record(def, {
+      stop: stopLabel,
+      t: this.GT,
+      isNew: res.isNew,
+      routeId: routeManager.routeId,
+      stationName: stopName,
+    });
     if (rideEntry.added && !this.freePlay) {
       this.rideCollector.addEvent({
         kind: 'echo',
@@ -3759,4 +3775,5 @@ export class GameEngine {
     this.notifyUI();
     return this.freePlayCtrl.ambientHorrorEnabled;
   }
+
 }
