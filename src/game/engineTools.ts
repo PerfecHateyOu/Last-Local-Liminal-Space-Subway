@@ -60,12 +60,12 @@ export function playTape(G: GameEngine, signalId: string) {
   if (
     inRide &&
     !G.carBuilder.parents.some((p) => p.facing) &&
-    Math.random() < TAPE_GLANCE_CHANCE
+    G.random("parents") < TAPE_GLANCE_CHANCE
   ) {
     G.sched(0.8, () => {
       if (!G.tapePlaying) return;
       const free = G.carBuilder.parents.filter((p) => !p.frozen && !p.force);
-      const p = free[Math.floor(Math.random() * free.length)];
+      const p = free[Math.floor(G.random("parents") * free.length)];
       if (p) {
         p.mode = "player";
         p.holdUntil = G.GT + 2.0;
@@ -195,10 +195,10 @@ export function takePolaroidPhoto(G: GameEngine) {
         `Took a flash photo while ${watcher.label} was watching`,
         watcher,
       );
-    } else if (Math.random() < FLASH_GLANCE_CHANCE) {
+    } else if (G.random("parents") < FLASH_GLANCE_CHANCE) {
       // The flash catches a parent's eye: they turn to look (no Suspicion by itself).
       const free = G.carBuilder.parents.filter((p) => !p.frozen && !p.force);
-      const p = free[Math.floor(Math.random() * free.length)];
+      const p = free[Math.floor(G.random("parents") * free.length)];
       if (p) {
         p.mode = "player";
         p.holdUntil = G.GT + 1.8;

@@ -48,7 +48,7 @@ export function beginTrial(G: GameEngine) {
 export function newTrialRound(G: GameEngine) {
     const tr = G.trial!;
     const d = tr.depth;
-    tr.correct = tr.mode === 'paths' ? Math.floor(Math.random() * 3) : Math.random() < 0.5 ? 0 : 2;
+    tr.correct = tr.mode === 'paths' ? Math.floor(G.random('trial') * 3) : G.random('trial') < 0.5 ? 0 : 2;
 
     const rt = routeText();
     const toward = fillRoute('To {terminusSign} trains', rt);
@@ -59,7 +59,7 @@ export function newTrialRound(G: GameEngine) {
       [toward.replace(/^To (\S)(\S)/, 'To $2$1').replace(/trains$/, 'trians'), 'Ext', 'To You'],
       [rt.origin, rt.origin, rt.origin],
     ];
-    const signs = shuffle(signsPool[Math.min(d, 3)]);
+    const signs = shuffle(signsPool[Math.min(d, 3)], () => G.random('trial'));
 
     G.trialBuilder.open.forEach((o, i) => {
       const isDoor = tr.mode === 'board' && i !== 1;
@@ -100,15 +100,16 @@ export function newTrialRound(G: GameEngine) {
 export function trialCycle(G: GameEngine) {
     const tr = G.trial!;
     audioEngine.chime();
+    G.emitVisualCue('[Trial chime]', 1.0, 'essential');
     tr.events = [];
     if (tr.mode === 'paths') {
       tr.events.push({ at: 0, i: tr.correct, kind: 'flick' });
       [0, 1, 2]
         .filter((i) => i !== tr.correct)
-        .forEach((i) => tr.events.push({ at: 0.8 + Math.random() * 2.2, i, kind: 'flick' }));
+        .forEach((i) => tr.events.push({ at: 0.8 + G.random('trial') * 2.2, i, kind: 'flick' }));
       if (tr.depth >= 1) {
-        const decoy = [0, 1, 2].filter((i) => i !== tr.correct)[Math.floor(Math.random() * 2)];
-        tr.events.push({ at: 0.22 + Math.random() * 0.13, i: decoy, kind: 'flick' });
+        const decoy = [0, 1, 2].filter((i) => i !== tr.correct)[Math.floor(G.random('trial') * 2)];
+        tr.events.push({ at: 0.22 + G.random('trial') * 0.13, i: decoy, kind: 'flick' });
       }
     } else {
       const fake = tr.correct === 0 ? 2 : 0;
@@ -151,7 +152,7 @@ export function updateTrial(G: GameEngine, dt: number) {
 
     tr.stepT -= dt;
     if (tr.depth >= 1 && tr.stepT <= 0) {
-      tr.stepT = (1.2 + Math.random() * 2.3) / tr.depth;
+      tr.stepT = (1.2 + G.random('cosmetic') * 2.3) / tr.depth;
       audioEngine.step();
     }
 

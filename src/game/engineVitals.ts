@@ -94,7 +94,7 @@ export function updateHeart(G: GameEngine, dt: number) {
   G.heartBeats.push(beatAt);
   if (G.heartBeats.length > 12) G.heartBeats.shift();
   const period =
-    (60 / G.heartBpm) * (1 + HEART_JITTER[G.tier] * (Math.random() * 2 - 1));
+    (60 / G.heartBpm) * (1 + HEART_JITTER[G.tier] * (G.random("vitals") * 2 - 1));
   G.heartNextAt = beatAt + period;
   if (G.tier >= 3) audioEngine.thump(period);
 }
@@ -150,7 +150,7 @@ export function updateIntercom(G: GameEngine, dt: number, seg: SegmentDef) {
   G.intercomT =
     duration +
     INTERCOM_EVERY[0] +
-    Math.random() * (INTERCOM_EVERY[1] - INTERCOM_EVERY[0]);
+    G.random("vitals") * (INTERCOM_EVERY[1] - INTERCOM_EVERY[0]);
 }
 
 /**
@@ -165,10 +165,10 @@ export function triggerGlitch(G: GameEngine, reason: "anomaly" | "decoy") {
   // One at a time: never restart a glitch that's still playing (e.g. two anomalies in one frame).
   if (G.glitch && G.GT - G.glitch.start < G.glitch.duration) return;
   const r = (range: [number, number]) =>
-    range[0] + Math.random() * (range[1] - range[0]);
+    range[0] + G.random("cosmetic") * (range[1] - range[0]);
   const strength = r(p.strength);
   const duration = r(p.duration);
-  G.glitch = { start: G.GT, duration, strength, seed: Math.random() * 1000 };
+  G.glitch = { start: G.GT, duration, strength, seed: G.random("cosmetic") * 1000 };
   G.glitchLog.push({ gt: G.GT, reason, strength, duration });
   if (G.glitchLog.length > 50) G.glitchLog.shift();
 }
@@ -192,5 +192,5 @@ export function updateGlitchDecoys(G: GameEngine, dt: number) {
   if (G.glitchDecoyT > 0) return;
   if (!G.glitch) G.triggerGlitch("decoy");
   G.glitchDecoyT =
-    p.decoyEvery[0] + Math.random() * (p.decoyEvery[1] - p.decoyEvery[0]);
+    p.decoyEvery[0] + G.random("cosmetic") * (p.decoyEvery[1] - p.decoyEvery[0]);
 }

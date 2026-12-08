@@ -184,7 +184,7 @@ export const CFG = {
   misleadChance: 0.5,
 };
 
-export const SEGS: SegmentDef[] = [
+const RAW_SEGS: SegmentDef[] = [
   { stop: 2, anoms: 1, chat: 0 },
   { stop: 3, anoms: 1, mask: [13] },
   { stop: 4, anoms: 1, type: 'false', tick: 'doors', forgiving: true, chat: 1 },
@@ -199,6 +199,29 @@ export const SEGS: SegmentDef[] = [
   { stop: 12, anoms: 1, forced: ['crit'], type: 'false', tick: 'flicker', bait: true, mask: [11] },
   { stop: 13, anoms: 0, final: true, cruise: 16 },
 ];
+
+export const SEGS: readonly SegmentDef[] = Object.freeze(
+  RAW_SEGS.map((seg) =>
+    Object.freeze({
+      ...seg,
+      ...(seg.forced ? { forced: Object.freeze([...seg.forced]) as unknown as string[] } : {}),
+      ...(seg.mask ? { mask: Object.freeze([...seg.mask]) as unknown as number[] } : {}),
+    })
+  )
+);
+
+/** Returns a fresh mutable runtime copy of an immutable route segment definition. */
+export function cloneRuntimeSegment(def: SegmentDef): SegmentDef {
+  return {
+    ...def,
+    forced: def.forced ? [...def.forced] : undefined,
+    mask: def.mask ? [...def.mask] : undefined,
+    _masks: undefined,
+    _havenSaid: undefined,
+    _screech: undefined,
+    _mislead: undefined,
+  };
+}
 
 export const CHATS: Array<[number, string][]> = [
   [[1, 'Did you ever call your sister back?'], [0, 'Tonight. Remind me.']],
