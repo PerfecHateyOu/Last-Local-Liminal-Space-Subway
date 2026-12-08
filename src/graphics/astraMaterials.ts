@@ -131,7 +131,13 @@ export function ledSign(text: string) {
   const mat = signTexture(672, 74, (c) => paintLedSign(c, text));
   const tex = mat.map as THREE.CanvasTexture;
   const ctx = (tex.image as HTMLCanvasElement).getContext('2d')!;
-  ledRegistry.push({ tex, ctx, text });
+  const entry: LedSignEntry = { tex, ctx, text };
+  ledRegistry.push(entry);
+  mat.addEventListener('dispose', () => {
+    const idx = ledRegistry.indexOf(entry);
+    if (idx >= 0) ledRegistry.splice(idx, 1);
+    tex.dispose();
+  });
   return mat;
 }
 

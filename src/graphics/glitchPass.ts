@@ -66,6 +66,8 @@ export class GlitchPass {
   private quadScene = new THREE.Scene();
   private quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private material: THREE.ShaderMaterial;
+  private geometry = new THREE.BufferGeometry();
+  private disposed = false;
   private size = new THREE.Vector2();
 
   constructor(renderer: THREE.WebGLRenderer) {
@@ -89,7 +91,7 @@ export class GlitchPass {
       depthWrite: false,
     });
     // Full-screen triangle.
-    const geo = new THREE.BufferGeometry();
+    const geo = this.geometry;
     geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 2, 0, 0, 2], 2));
     const tri = new THREE.Mesh(geo, this.material);
@@ -122,7 +124,11 @@ export class GlitchPass {
   }
 
   public dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.target.dispose();
     this.material.dispose();
+    this.geometry.dispose();
+    this.quadScene.clear();
   }
 }

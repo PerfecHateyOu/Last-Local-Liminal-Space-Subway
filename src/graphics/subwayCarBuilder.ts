@@ -9,6 +9,7 @@ import { TrestleBuilder } from './trestleBuilder';
 import { ACROSS_ADS, NEAR_ADS, STOPS, AdDefinition } from '../constants';
 import { ROUTE_STATION_THEMES, TextureGenerator, hiDpiCanvas } from './textureGenerator';
 import { CharacterBuilder, seededRandom } from './characterBuilder';
+import { modelLoader } from './modelLoader';
 import { PersonObject } from '../types';
 import { ASTRA_DOOR_X, createAstraCar } from './astraCar';
 import { setLedSignText as setCarBLedSignText } from './astraMaterials';
@@ -80,6 +81,7 @@ export interface StationObject {
 }
 
 export class SubwayCarBuilder {
+  private disposed = false;
   public scene: THREE.Scene;
   public worldGroup: THREE.Group;
   public carGroup: THREE.Group; // Car B (Mid/Center)
@@ -1431,6 +1433,11 @@ export class SubwayCarBuilder {
 
   /** Dispose all textures, geometries, and materials created by the subway scene builder. */
   public dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const person of this.getAllPassengers()) {
+      if (person) modelLoader.unbindPerson(person);
+    }
     this.disposeEchoes?.();
     this.disposeEchoes = null;
     this.echoProps = [];
@@ -1462,12 +1469,19 @@ export class SubwayCarBuilder {
         mats.add(mesh.material);
       }
     });
+    this.charBuilder.releaseResources(mats);
+    const instanceTextures = new Set<THREE.Texture>();
     geos.forEach((g) => g.dispose());
-    mats.forEach((m) => m.dispose());
+    mats.forEach((m) => {
+      modelLoader.collectInstanceTextures(m, instanceTextures);
+      m.dispose();
+    });
+    instanceTextures.forEach((texture) => texture.dispose());
     this.textureGen.dispose();
     if (this.hemiLight) this.scene.remove(this.hemiLight);
     if (this.ambLight) this.scene.remove(this.ambLight);
     this.scene.remove(this.worldGroup);
+    this.worldGroup.clear();
   }
 
   public getAllPassengers(): PersonObject[] {

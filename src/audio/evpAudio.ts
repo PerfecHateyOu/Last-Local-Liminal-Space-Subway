@@ -26,6 +26,9 @@ export class EvpAudio {
   private motorGain: GainNode;
   private voice: Intercom;
   private nextVoiceAt = 0;
+  private sources: AudioScheduledSourceNode[] = [];
+  private nodes: AudioNode[] = [];
+  private disposed = false;
 
   constructor(ac: AudioContext, destination: AudioNode, noise: AudioBuffer) {
     this.ac = ac;
@@ -79,6 +82,23 @@ export class EvpAudio {
     voiceOut.gain.value = 0.9;
     voiceOut.connect(this.bus);
     this.voice = new Intercom(ac, voiceOut, noise);
+
+    this.sources.push(src, this.whistle, carrier, motor, flutter);
+    this.nodes.push(
+      src,
+      bp,
+      this.hissGain,
+      this.whistle,
+      this.whistleGain,
+      carrier,
+      this.carrierGain,
+      motor,
+      flutter,
+      flutterAmt,
+      this.motorGain,
+      voiceOut,
+      this.bus
+    );
   }
 
   public update(s: EvpSoundState) {
@@ -102,5 +122,26 @@ export class EvpAudio {
 
   public get level(): number {
     return this.bus.gain.value;
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const s of this.sources) {
+      try {
+        s.stop();
+      } catch {
+        /* already stopped */
+      }
+    }
+    for (const n of this.nodes) {
+      try {
+        n.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    }
+    this.sources.length = 0;
+    this.nodes.length = 0;
   }
 }

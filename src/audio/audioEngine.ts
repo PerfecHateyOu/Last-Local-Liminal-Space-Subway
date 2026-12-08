@@ -40,6 +40,31 @@ export class AudioEngine {
   private brownBuffer: AudioBuffer | null = null;
   private isMuted: boolean = false;
   private masterVolume: number = 0.85;
+  private unsubscribeSettings: (() => void) | null = null;
+  private persistentSources: AudioScheduledSourceNode[] = [];
+  private persistentNodes: AudioNode[] = [];
+  private activeTransients = new Set<{ source: AudioScheduledSourceNode; nodes: readonly AudioNode[] }>();
+
+  /** Disconnects transient one-shot Web Audio nodes once their scheduled source finishes. */
+  private trackTransient(source: AudioScheduledSourceNode, nodes: readonly AudioNode[]) {
+    const entry = { source, nodes };
+    this.activeTransients.add(entry);
+    source.onended = () => {
+      source.onended = null;
+      this.activeTransients.delete(entry);
+      for (const n of nodes) {
+        try {
+          n.disconnect();
+        } catch {
+          /* already disconnected */
+        }
+      }
+    };
+  }
+
+  public getActiveTransientCount(): number {
+    return this.activeTransients.size;
+  }
 
   public init(startMuted: boolean = false) {
     if (this.ac) return;
@@ -61,7 +86,8 @@ export class AudioEngine {
       this.musicVol = this.ac.createGain();
       this.musicVol.gain.setValueAtTime(v.musicVolume, this.ac.currentTime);
       this.musicVol.connect(this.outGain);
-      settings.subscribe(() => this.applyVolumeSettings());
+      this.unsubscribeSettings?.();
+      this.unsubscribeSettings = settings.subscribe(() => this.applyVolumeSettings());
 
       // Game bus
       this.masterGain = this.ac.createGain();
@@ -138,6 +164,22 @@ export class AudioEngine {
       hum2.connect(hum2Gain);
       hum2Gain.connect(this.bedGain);
       hum2.start();
+
+      this.persistentSources.push(brownSource, hum1, hum2);
+      this.persistentNodes.push(
+        brownSource,
+        hum1,
+        hum1Gain,
+        hum2,
+        hum2Gain,
+        this.lpFilter,
+        this.rumbleGain,
+        this.bedGain,
+        this.masterGain,
+        this.gameVol,
+        this.musicVol,
+        this.outGain
+      );
     } catch (e) {
       console.warn('AudioContext failed to initialize:', e);
       this.ac = null;
@@ -153,6 +195,93 @@ export class AudioEngine {
   public suspend() {
     if (this.ac && this.ac.state === 'running') {
       this.ac.suspend().catch(() => {});
+    }
+  }
+
+  /** Stops and disconnects all active one-shot transient audio nodes (e.g., on ride restart or teardown). */
+  public stopTransients() {
+    for (const entry of Array.from(this.activeTransients)) {
+      entry.source.onended = null;
+      this.activeTransients.delete(entry);
+      try {
+        entry.source.stop();
+      } catch {
+        /* already stopped */
+      }
+      for (const n of entry.nodes) {
+        try {
+          n.disconnect();
+        } catch {
+          /* already disconnected */
+        }
+      }
+    }
+  }
+
+  /**
+   * Stops transient ride sounds and ducks loops on scene teardown while keeping the unlocked
+   * AudioContext ready for immediate remounts.
+   */
+  public silenceRide() {
+    this.stopTape();
+    this.stopPaVoice();
+    this.stopLastLocalAnnouncement(0);
+    this.pauseMusic?.stop();
+    this.rideMusic?.setPaused(true);
+    this.setOpenAir(0);
+    this.gangwayWind(0);
+    if (this.evpAudio) {
+      this.evpAudio.update({ raised: false, recording: false, meter: 0, lock: null, voice: 0 });
+    }
+    this.stopTransients();
+  }
+
+  /** Full audio graph teardown (used in lifecycle tests or explicit shutdown). */
+  public dispose() {
+    this.silenceRide();
+    this.unsubscribeSettings?.();
+    this.unsubscribeSettings = null;
+    this.evpAudio?.dispose();
+    this.evpAudio = null;
+    for (const s of this.persistentSources) {
+      try {
+        s.stop();
+      } catch {
+        /* already stopped */
+      }
+    }
+    for (const n of this.persistentNodes) {
+      try {
+        n.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    }
+    this.persistentSources.length = 0;
+    this.persistentNodes.length = 0;
+    const ac = this.ac;
+    this.ac = null;
+    this.outGain = null;
+    this.masterGain = null;
+    this.gameVol = null;
+    this.musicVol = null;
+    this.bedGain = null;
+    this.rumbleGain = null;
+    this.lpFilter = null;
+    this.openAirGain = null;
+    this.openAirLevel = 0;
+    this.gangwayRoarGain = null;
+    this.gangwayRoarLevel = 0;
+    this.pauseMusic = null;
+    this.rideMusic = null;
+    this.intercomVoice = null;
+    this.paVoice = null;
+    this.lastLocalAnnouncement = null;
+    this.whiteBuffer = null;
+    this.brownBuffer = null;
+    this.ducked = false;
+    if (ac && typeof ac.close === 'function' && ac.state !== 'closed') {
+      ac.close().catch(() => {});
     }
   }
 
@@ -461,14 +590,17 @@ export class AudioEngine {
         gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
 
         let outNode: AudioNode = gain;
+        const nodes: AudioNode[] = [osc, filter, gain];
         if (this.ac.createStereoPanner) {
           const panner = this.ac.createStereoPanner();
           panner.pan.value = pan;
           outNode = gain.connect(panner);
+          nodes.push(panner);
         }
 
         osc.connect(filter).connect(gain);
         outNode.connect(this.masterGain);
+        this.trackTransient(osc, nodes);
         osc.start(t + 0.02);
         osc.stop(t + 0.3);
         break;
@@ -490,14 +622,17 @@ export class AudioEngine {
           g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
 
           let outNode: AudioNode = g;
+          const nodes: AudioNode[] = [s, f, g];
           if (this.ac.createStereoPanner) {
             const panner = this.ac.createStereoPanner();
             panner.pan.value = pan;
             outNode = g.connect(panner);
+            nodes.push(panner);
           }
 
           s.connect(f).connect(g);
           outNode.connect(this.masterGain);
+          this.trackTransient(s, nodes);
           s.start(t, Math.random());
           s.stop(t + 0.5);
         }
@@ -549,6 +684,7 @@ export class AudioEngine {
     gain.gain.setValueAtTime(0.11, t + duration * 0.72);
     gain.gain.linearRampToValueAtTime(0.0001, end);
     src.connect(lp).connect(gain).connect(this.masterGain);
+    this.trackTransient(src, [src, lp, gain]);
     src.start(t, Math.random() * 1.5);
     src.stop(end + 0.1);
     // The front going by.
@@ -580,6 +716,7 @@ export class AudioEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.masterGain);
+    this.trackTransient(src, [src, filter, gain]);
     src.start(t);
     src.stop(t + duration + 0.1);
   }
@@ -644,6 +781,9 @@ export class AudioEngine {
     oscGain.connect(mainGain);
     mainGain.connect(this.masterGain);
 
+    this.trackTransient(src, [src, bp1, bp2, mainGain]);
+    this.trackTransient(osc, [osc, oscGain]);
+    this.trackTransient(mod, [mod, modGain]);
     src.start(t);
     src.stop(t + duration + 0.1);
     osc.start(t);
@@ -670,6 +810,7 @@ export class AudioEngine {
     gNoise.gain.setValueAtTime(0.26, t);
     gNoise.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
     src.connect(hp).connect(gNoise).connect(this.masterGain);
+    this.trackTransient(src, [src, hp, gNoise]);
     src.start(t);
     src.stop(t + 0.09);
 
@@ -681,6 +822,7 @@ export class AudioEngine {
     gBuzz.gain.setValueAtTime(0.16, t);
     gBuzz.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
     buzz.connect(gBuzz).connect(this.masterGain);
+    this.trackTransient(buzz, [buzz, gBuzz]);
     buzz.start(t);
     buzz.stop(t + 0.14);
 
@@ -693,6 +835,7 @@ export class AudioEngine {
     gPing.gain.setValueAtTime(0.07, t);
     gPing.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
     ping.connect(gPing).connect(this.masterGain);
+    this.trackTransient(ping, [ping, gPing]);
     ping.start(t);
     ping.stop(t + 0.09);
   }
@@ -742,6 +885,7 @@ export class AudioEngine {
     gain.gain.linearRampToValueAtTime(0.0001, t + duration);
 
     let chainNode: AudioNode = filter;
+    const nodes: AudioNode[] = [src, filter, gain];
 
     // Low-pass filter for distant / muffled acoustic illusion
     if (useLowpass) {
@@ -751,6 +895,7 @@ export class AudioEngine {
       lp.Q.value = 2.5;
       chainNode.connect(lp);
       chainNode = lp;
+      nodes.push(lp);
     }
 
     chainNode.connect(gain);
@@ -762,10 +907,12 @@ export class AudioEngine {
       panner.pan.setValueAtTime(panStart, t);
       panner.pan.linearRampToValueAtTime(-panStart * 0.7, t + duration);
       output = gain.connect(panner);
+      nodes.push(panner);
     }
 
     output.connect(this.masterGain);
     src.connect(filter);
+    this.trackTransient(src, nodes);
     src.start(t);
     src.stop(t + duration + 0.1);
   }
@@ -795,6 +942,7 @@ export class AudioEngine {
 
     sub.connect(subGain);
     subGain.connect(this.masterGain);
+    this.trackTransient(sub, [sub, subGain]);
     sub.start(t);
     sub.stop(t + dur + 0.05);
   }
@@ -823,6 +971,7 @@ export class AudioEngine {
     flashGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
 
     flashOsc.connect(flashGain).connect(this.masterGain);
+    this.trackTransient(flashOsc, [flashOsc, flashGain]);
     flashOsc.start(t);
     flashOsc.stop(t + 0.25);
 
@@ -841,6 +990,7 @@ export class AudioEngine {
     motorGain.gain.exponentialRampToValueAtTime(0.0001, motorT + 0.65);
 
     motorOsc.connect(motorGain).connect(this.masterGain);
+    this.trackTransient(motorOsc, [motorOsc, motorGain]);
     motorOsc.start(motorT);
     motorOsc.stop(motorT + 0.7);
 
@@ -858,6 +1008,7 @@ export class AudioEngine {
       gearG.gain.exponentialRampToValueAtTime(0.0001, motorT + 0.6);
 
       gearSrc.connect(gearFilt).connect(gearG).connect(this.masterGain);
+      this.trackTransient(gearSrc, [gearSrc, gearFilt, gearG]);
       gearSrc.start(motorT);
       gearSrc.stop(motorT + 0.65);
     }
@@ -887,6 +1038,7 @@ export class AudioEngine {
     hingeGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
 
     hinge.connect(hingeGain).connect(this.masterGain);
+    this.trackTransient(hinge, [hinge, hingeGain]);
     hinge.start(t + 0.05);
     hinge.stop(t + 0.45);
 
@@ -906,6 +1058,7 @@ export class AudioEngine {
       windGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
 
       windSrc.connect(windFilt).connect(windGain).connect(this.masterGain);
+      this.trackTransient(windSrc, [windSrc, windFilt, windGain]);
       windSrc.start(t + 0.1);
       windSrc.stop(t + 1.0);
     }
@@ -953,6 +1106,8 @@ export class AudioEngine {
       src.connect(windLp).connect(windGain).connect(this.openAirGain);
       src.connect(rainHp).connect(rainGain).connect(this.openAirGain);
       src.start();
+      this.persistentSources.push(src, lfo);
+      this.persistentNodes.push(src, windLp, windGain, lfo, lfoAmt, rainHp, rainGain, this.openAirGain);
     }
     this.openAirGain.gain.setTargetAtTime(level * 0.14, this.ac.currentTime, 0.4);
   }
@@ -1060,6 +1215,8 @@ export class AudioEngine {
       railG.gain.value = 0.26;
       railSrc.connect(railBp).connect(railG).connect(this.gangwayRoarGain);
       railSrc.start();
+      this.persistentSources.push(draftSrc, railSrc);
+      this.persistentNodes.push(draftSrc, draftBp, draftG, railSrc, railBp, railG, this.gangwayRoarGain);
     }
 
     if (this.gangwayRoarGain) {
@@ -1083,16 +1240,19 @@ export class AudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
 
     let node: AudioNode = gain;
+    const nodes: AudioNode[] = [src, filter, gain];
     if (pan !== undefined && this.ac.createStereoPanner) {
       const panner = this.ac.createStereoPanner();
       panner.pan.value = pan;
       node = gain.connect(panner);
+      nodes.push(panner);
     }
 
     src.connect(filter);
     filter.connect(gain);
     node.connect(this.masterGain);
 
+    this.trackTransient(src, nodes);
     src.start(t, Math.random() * 1.5);
     src.stop(t + dur + 0.05);
   }
@@ -1110,6 +1270,7 @@ export class AudioEngine {
 
     osc.connect(gain);
     gain.connect(this.masterGain);
+    this.trackTransient(osc, [osc, gain]);
     osc.start(t);
     osc.stop(t + dur + 0.05);
   }

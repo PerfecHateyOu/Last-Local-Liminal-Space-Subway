@@ -46,6 +46,24 @@ export function resolveModelPath(path: string): string {
 const DEFAULT_BASE_PATH = 'models/characters/';
 const DEFAULT_MANIFEST_URL = DEFAULT_BASE_PATH + 'manifest.json';
 
+function modelResources(root: THREE.Object3D) {
+  const geometry = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
+  root.traverse((object) => {
+    if (!(object instanceof THREE.Mesh)) return;
+    geometry.add(object.geometry);
+    for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+      if (!material) continue;
+      materials.add(material);
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) textures.add(value);
+      }
+    }
+  });
+  return { geometry, materials, textures };
+}
+
 export class BlenderModelLoader {
   private loader = new GLTFLoader();
   private manifest: ModelManifest | null = null;
@@ -54,7 +72,10 @@ export class BlenderModelLoader {
   private loadingPromises = new Map<string, Promise<THREE.Group | null>>();
   private status = new Map<string, ModelLoadStatus>();
   private boundPeople = new Map<string, Array<{ person: PersonObject; cfg: PersonConfig }>>();
+  private bindings = new Map<PersonObject, symbol>();
   private activeAnomalyOverlays = new WeakMap<PersonObject, THREE.Object3D[]>();
+  private readonly sharedMaterials = new WeakSet<THREE.Material>();
+  private readonly instanceTextures = new WeakSet<THREE.Texture>();
 
   /** Optional callback fired whenever a Blender model swaps into a passenger or anomaly. */
   public onModelSwapped?: (key: string, tid: string) => void;
@@ -135,6 +156,9 @@ export class BlenderModelLoader {
    * corresponding Blender `.glb` model if present in `/models/characters/`.
    */
   public bindPerson(person: PersonObject, cfg: PersonConfig): void {
+    if (this.bindings.has(person)) return;
+    const binding = Symbol();
+    this.bindings.set(person, binding);
     // Store procedural backup so we can always revert or inspect
     const registerUnderKey = (key: string) => {
       const list = this.boundPeople.get(key) ?? [];
@@ -155,11 +179,26 @@ export class BlenderModelLoader {
       return;
     }
 
-    void this.upgradePersonFromManifest(person, cfg);
+    void this.upgradePersonFromManifest(person, cfg, binding);
   }
 
-  private async upgradePersonFromManifest(person: PersonObject, cfg: PersonConfig): Promise<boolean> {
+  public unbindPerson(person: PersonObject): void {
+    if (!this.bindings.delete(person)) return;
+    this.revertAnomalyVariant(person);
+    for (const [key, list] of this.boundPeople) {
+      const remaining = list.filter((item) => item.person !== person);
+      if (remaining.length) this.boundPeople.set(key, remaining);
+      else this.boundPeople.delete(key);
+    }
+  }
+
+  public getBoundPersonCount(): number {
+    return this.bindings.size;
+  }
+
+  private async upgradePersonFromManifest(person: PersonObject, cfg: PersonConfig, binding: symbol): Promise<boolean> {
     const manifest = await this.loadManifest();
+    if (this.bindings.get(person) !== binding) return false;
     if (!manifest) {
       this.status.set(cfg.tid, 'fallback');
       return false;
@@ -173,6 +212,7 @@ export class BlenderModelLoader {
 
     const entry = manifest.models[key];
     const template = await this.loadModelEntry(key, entry, manifest.basePath || DEFAULT_BASE_PATH);
+    if (this.bindings.get(person) !== binding) return false;
     if (!template) {
       this.status.set(cfg.tid, 'fallback');
       return false;
@@ -264,9 +304,14 @@ export class BlenderModelLoader {
   public async loadCustomGLB(
     targetKey: string,
     buffer: ArrayBuffer,
-    options: Partial<ModelManifestEntry> = {}
+    options: Partial<ModelManifestEntry> = {},
+    isCurrent: () => boolean = () => true
   ): Promise<boolean> {
     const parsed = await this.parseGLBBuffer(buffer);
+    if (!isCurrent()) {
+      if (parsed) this.disposeTemplate(parsed);
+      return false;
+    }
     if (!parsed) {
       this.status.set(targetKey, 'error');
       return false;
@@ -277,8 +322,13 @@ export class BlenderModelLoader {
       .replace(/^character_/, '')
       .replace(/^passenger_/, '');
 
+    const replaced = new Set([this.cache.get(cleanKey), this.cache.get(targetKey)]);
     this.cache.set(cleanKey, parsed);
     this.cache.set(targetKey, parsed);
+    const retained = new Set(this.cache.values());
+    for (const template of replaced) {
+      if (template && !retained.has(template)) this.disposeTemplate(template);
+    }
     this.status.set(cleanKey, 'loaded');
     this.status.set(targetKey, 'loaded');
 
@@ -297,6 +347,40 @@ export class BlenderModelLoader {
     }
 
     return true;
+  }
+
+  private disposeTemplate(template: THREE.Group): void {
+    const resources = modelResources(template);
+    resources.geometry.forEach((value) => value.dispose());
+    resources.materials.forEach((value) => value.dispose());
+    resources.textures.forEach((value) => value.dispose());
+  }
+
+  private disposeDetached(before: ReturnType<typeof modelResources>, person: PersonObject): void {
+    const after = modelResources(person.g);
+    for (const geometry of before.geometry) {
+      if (!after.geometry.has(geometry)) geometry.dispose();
+    }
+    for (const material of before.materials) {
+      if (material !== person.skMat && !after.materials.has(material) && !this.sharedMaterials.has(material)) {
+        material.dispose();
+      }
+    }
+    for (const texture of before.textures) {
+      if (this.instanceTextures.has(texture) && !after.textures.has(texture)) {
+        texture.dispose();
+      }
+    }
+  }
+
+  public markSharedMaterial(material: THREE.Material): void {
+    this.sharedMaterials.add(material);
+  }
+
+  public collectInstanceTextures(material: THREE.Material, textures: Set<THREE.Texture>): void {
+    for (const value of Object.values(material)) {
+      if (value instanceof THREE.Texture && this.instanceTextures.has(value)) textures.add(value);
+    }
   }
 
   /**
@@ -342,7 +426,9 @@ export class BlenderModelLoader {
     const overlays = this.activeAnomalyOverlays.get(person);
     if (!overlays) return;
     for (const obj of overlays) {
+      const before = modelResources(obj);
       obj.removeFromParent();
+      this.disposeDetached(before, person);
     }
     this.activeAnomalyOverlays.delete(person);
     this.syncTargetMeshes(person);
@@ -354,9 +440,9 @@ export class BlenderModelLoader {
   ): THREE.Group {
     const g = new THREE.Group();
     g.name = `ProceduralAnomaly_${variantKey}`;
-    const darkHollowMat = new THREE.MeshBasicMaterial({ color: 0x09080a });
 
     if (variantKey === 'anomaly_faceless') {
+      const darkHollowMat = new THREE.MeshBasicMaterial({ color: 0x09080a });
       // Sunken hollow orbital shadows around the dilated eyes and a blank facial ridge
       [-0.038, 0.038].forEach((ex) => {
         const socket = new THREE.Mesh(new THREE.RingGeometry(0.018, 0.034, 10), darkHollowMat);
@@ -403,9 +489,12 @@ export class BlenderModelLoader {
     template: THREE.Group,
     entry: ModelManifestEntry
   ): void {
+    this.revertAnomalyVariant(person);
+    const before = modelResources(person.g);
     const up = cfg.standing ? 0.48 : 0;
     const headBaseY = 1.22 + up;
     const clone = this.cloneSceneGraph(template);
+    const clonedResources = modelResources(clone);
 
     // Unwrap wrapper groups exported by `detach()` in glbExport (`character_*` -> `*_root`)
     let modelRoot: THREE.Object3D = clone;
@@ -581,6 +670,8 @@ export class BlenderModelLoader {
     person.isImportedModel = true;
     person.modelSource = entry.file;
     this.syncTargetMeshes(person);
+    this.disposeDetached(before, person);
+    this.disposeDetached(clonedResources, person);
   }
 
   /**
@@ -602,14 +693,30 @@ export class BlenderModelLoader {
 
   private cloneSceneGraph(source: THREE.Group): THREE.Group {
     const clone = source.clone(true);
+    const textures = new Map<THREE.Texture, THREE.Texture>();
+    const cloneMaterial = (original: THREE.Material) => {
+      const material = original.clone();
+      const fields = material as unknown as Record<string, unknown>;
+      for (const [key, value] of Object.entries(fields)) {
+        if (!(value instanceof THREE.Texture)) continue;
+        let texture = textures.get(value);
+        if (!texture) {
+          texture = value.clone();
+          textures.set(value, texture);
+          this.instanceTextures.add(texture);
+        }
+        fields[key] = texture;
+      }
+      return material;
+    };
     clone.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) {
         m.geometry = m.geometry.clone();
         if (Array.isArray(m.material)) {
-          m.material = m.material.map((mat) => mat.clone());
+          m.material = m.material.map(cloneMaterial);
         } else if (m.material) {
-          m.material = m.material.clone();
+          m.material = cloneMaterial(m.material);
         }
       }
     });
@@ -771,10 +878,16 @@ export class BlenderModelLoader {
       const firstAttrs = Object.keys(nonIndexed[0].attributes);
       const canMerge = nonIndexed.every((g) => firstAttrs.every((attr) => !!g.attributes[attr]));
       if (!canMerge) {
+        nonIndexed.forEach((g, i) => {
+          if (g !== geos[i]) g.dispose();
+        });
         geos.forEach((g) => g.dispose());
         continue;
       }
       const merged = mergeGeometries(nonIndexed, false);
+      nonIndexed.forEach((g, i) => {
+        if (g !== geos[i]) g.dispose();
+      });
       geos.forEach((g) => g.dispose());
       if (!merged) continue;
       for (const m of meshes) {
@@ -782,7 +895,6 @@ export class BlenderModelLoader {
           if (skip.has(child) || child.userData.habit) root.attach(child);
         }
         m.removeFromParent();
-        m.geometry.dispose();
       }
       const mergedMesh = new THREE.Mesh(merged, mat);
       if (mat.name === 'Skin_Mat') {

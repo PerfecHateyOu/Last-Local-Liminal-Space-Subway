@@ -163,8 +163,9 @@ export class CarLife {
       // Lean along the train (inertia), with a little spring so it settles naturally.
       const k = p.standing ? 1 : SEATED;
       const target = Math.max(-LEAN_MAX, Math.min(LEAN_MAX, LEAN_PER_ACCEL * this.accel)) * k;
-      life.leanVel += ((target - life.lean) * 30 - life.leanVel * 7) * dt;
-      life.lean += life.leanVel * dt;
+      const springDt = Math.min(0.05, dt);
+      life.leanVel += ((target - life.lean) * 30 - life.leanVel * 7) * springDt;
+      life.lean += life.leanVel * springDt;
       // Side-to-side rock at speed (track joints and curves) + subtle seated posture shift.
       const postureShift =
         !p.standing && !c.reduced && !c.noHabits.has(p)

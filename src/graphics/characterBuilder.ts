@@ -178,7 +178,7 @@ export class CharacterBuilder {
     head.add(mouth);
     // A faint jaw line under it, so the face doesn't read as a mask. Subtle: anomalies change faces.
     // A translucent shade rather than a colour, so it follows the skin if an anomaly changes it.
-    this.box(head, 0.11, 0.012, 0.07, CharacterBuilder.jawShade, 0, -0.096, 0.05);
+    this.box(head, 0.11, 0.012, 0.07, this.jawShade, 0, -0.096, 0.05);
 
     // Eyes
     const eyes: THREE.Mesh[] = [];
@@ -303,35 +303,47 @@ export class CharacterBuilder {
   // Built facing +Z with feet on the floor, seated by default, raised by `up` when standing.
   // ---------------------------------------------------------------------------
 
-  private static grain: THREE.CanvasTexture | null = null;
+  private grain: THREE.CanvasTexture | null = null;
 
-  private static jawShade = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.16, depthWrite: false });
+  private jawShade = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.16, depthWrite: false });
 
   /** This passenger's cloth variation (set at the top of createPerson). */
   private tint = { dh: 0, dl: 0 };
-  /** Cloth materials by final colour, shared across passengers. */
-  private static cloth = new Map<number, THREE.MeshLambertMaterial>();
+  /** Cloth materials by final colour, shared across passengers in this scene instance. */
+  private cloth = new Map<number, THREE.MeshLambertMaterial>();
 
   /** Woven cloth in `color`, nudged by this passenger's tint. */
   private fabric(color: number): THREE.MeshLambertMaterial {
-    if (!CharacterBuilder.grain && typeof document !== 'undefined') {
-      CharacterBuilder.grain = new TextureGenerator().createClothGrainTexture();
+    if (!this.grain && typeof document !== 'undefined') {
+      this.grain = new TextureGenerator().createClothGrainTexture();
     }
     const c = new THREE.Color(color);
     const hsl = { h: 0, s: 0, l: 0 };
     c.getHSL(hsl);
     c.setHSL((hsl.h + this.tint.dh + 1) % 1, hsl.s, Math.min(1, hsl.l * (1 + this.tint.dl)));
     const hex = c.getHex();
-    let m = CharacterBuilder.cloth.get(hex);
+    let m = this.cloth.get(hex);
     if (!m) {
-      m = new THREE.MeshLambertMaterial({ color: hex, map: CharacterBuilder.grain });
-      CharacterBuilder.cloth.set(hex, m);
+      m = new THREE.MeshLambertMaterial({ color: hex, map: this.grain });
+      this.cloth.set(hex, m);
+      modelLoader.markSharedMaterial(m);
     }
     return m;
   }
 
-  /** Materials by look, shared across every passenger. */
-  private static looks = new Map<string, THREE.Material>();
+  /** Materials by look, shared across every passenger in this scene instance. */
+  private looks = new Map<string, THREE.Material>();
+
+  /** Register instance-owned shared materials for disposal and release this builder's grain texture. */
+  public releaseResources(materials: Set<THREE.Material>) {
+    materials.add(this.jawShade);
+    this.cloth.forEach((material) => materials.add(material));
+    this.looks.forEach((material) => materials.add(material));
+    this.cloth.clear();
+    this.looks.clear();
+    this.grain?.dispose();
+    this.grain = null;
+  }
 
   /** Swap each material under `root` for the shared one that looks the same. */
   private shareMaterials(root: THREE.Object3D, keep: THREE.Material) {
@@ -343,9 +355,11 @@ export class CharacterBuilder {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh || Array.isArray(mesh.material) || mesh.material === keep) return;
       const k = key(mesh.material);
-      const shared = CharacterBuilder.looks.get(k);
-      if (!shared) CharacterBuilder.looks.set(k, mesh.material);
-      else if (shared !== mesh.material) {
+      const shared = this.looks.get(k);
+      if (!shared) {
+        this.looks.set(k, mesh.material);
+        modelLoader.markSharedMaterial(mesh.material);
+      } else if (shared !== mesh.material) {
         mesh.material.dispose();
         mesh.material = shared;
       }
