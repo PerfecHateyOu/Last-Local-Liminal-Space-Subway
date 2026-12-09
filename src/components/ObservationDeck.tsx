@@ -45,7 +45,7 @@ export const ObservationDeck: React.FC<ObservationDeckProps> = ({ engine, onUpda
       data-testid="observation-deck"
       className="group border-t border-white/15 pt-1 text-xs text-cream"
     >
-      <summary className="list-none [&::-webkit-details-marker]:hidden min-h-11 flex items-center justify-between gap-2 cursor-pointer py-2 font-mono text-2xs font-bold uppercase tracking-[0.12em] text-cream hover:text-g-line select-none">
+      <summary className="list-none [&::-webkit-details-marker]:hidden min-h-[44px] min-w-[44px] flex items-center justify-between gap-2 cursor-pointer py-2 font-mono text-2xs font-bold uppercase tracking-[0.12em] text-cream hover:text-g-line select-none">
         <span>Observation Deck</span>
         <ChevronDown className="w-4 h-4 text-dim transition-transform group-open:rotate-180 shrink-0" aria-hidden="true" />
       </summary>
@@ -69,7 +69,7 @@ export const ObservationDeck: React.FC<ObservationDeckProps> = ({ engine, onUpda
                   type="button"
                   aria-pressed={pressed}
                   onClick={() => applyPreset(preset)}
-                  className={`tap min-h-11 px-2 py-1.5 rounded border text-3xs font-semibold transition-colors cursor-pointer ${
+                  className={`tap min-h-[44px] min-w-[44px] px-2 py-1.5 rounded border text-3xs font-semibold transition-colors cursor-pointer ${
                     pressed
                       ? 'bg-g-line/20 border-g-line text-g-line font-bold'
                       : 'bg-white/5 border-white/15 text-cream hover:border-white/35'
@@ -91,7 +91,7 @@ export const ObservationDeck: React.FC<ObservationDeckProps> = ({ engine, onUpda
                 engine.pinObservationScene();
                 onUpdate();
               }}
-              className="tap min-h-11 px-2.5 py-1.5 rounded border border-white/20 bg-white/5 hover:border-g-line text-cream font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="tap min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded border border-white/20 bg-white/5 hover:border-g-line text-cream font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <Bookmark className="w-3.5 h-3.5 text-g-line shrink-0" aria-hidden="true" />
               <span>Pin Scene</span>
@@ -103,7 +103,7 @@ export const ObservationDeck: React.FC<ObservationDeckProps> = ({ engine, onUpda
                 engine.recallObservationScene();
                 onUpdate();
               }}
-              className="tap min-h-11 px-2.5 py-1.5 rounded border border-white/20 bg-white/5 hover:border-g-line disabled:opacity-45 disabled:hover:border-white/20 text-cream font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="tap min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded border border-white/20 bg-white/5 hover:border-g-line disabled:opacity-45 disabled:hover:border-white/20 text-cream font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5 text-g-line shrink-0" aria-hidden="true" />
               <span>Recall Scene</span>

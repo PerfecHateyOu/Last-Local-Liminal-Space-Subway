@@ -91,7 +91,7 @@ export const ServiceNotebook: React.FC<ServiceNotebookProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close Service Notebook"
-            className="tap min-h-11 min-w-11 shrink-0 -mr-1 inline-flex items-center justify-center rounded border border-paper-line hover:bg-black/10 text-paper-ink transition-colors"
+            className="tap min-h-[44px] min-w-[44px] shrink-0 -mr-1 inline-flex items-center justify-center rounded border border-paper-line hover:bg-black/10 text-paper-ink transition-colors"
           >
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -109,7 +109,7 @@ export const ServiceNotebook: React.FC<ServiceNotebookProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="tap min-h-11 px-5 py-2 bg-paper-ink hover:bg-[#2e312b] text-cream text-xs font-bold rounded transition-colors"
+            className="tap min-h-[44px] min-w-[44px] px-5 py-2 bg-paper-ink hover:bg-[#2e312b] text-cream text-xs font-bold rounded transition-colors"
           >
             Close Notebook
           </button>
@@ -167,7 +167,7 @@ export const ServiceNotebook: React.FC<ServiceNotebookProps> = ({
                   className="rounded-sm border border-paper-line bg-white/75 overflow-hidden"
                 >
                   <details className="group">
-                    <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer min-h-11 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 font-bold text-sm text-paper-ink hover:bg-black/5 select-none">
+                    <summary className="list-none [&::-webkit-details-marker]:hidden cursor-pointer min-h-[44px] min-w-[44px] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 font-bold text-sm text-paper-ink hover:bg-black/5 select-none">
                       <span className="inline-flex items-center gap-2 min-w-0">
                         <ChevronDown className="w-4 h-4 text-paper-dim transition-transform -rotate-90 group-open:rotate-0 shrink-0" aria-hidden="true" />
                         <span

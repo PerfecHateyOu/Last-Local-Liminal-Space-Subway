@@ -474,7 +474,7 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setNotebookReport(selectedReport)}
-                      className="tap min-h-11 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-paper-ink hover:bg-[#2e312b] text-cream text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper-ink"
+                      className="tap min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-paper-ink hover:bg-[#2e312b] text-cream text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper-ink"
                     >
                       <BookOpen className="w-3.5 h-3.5 text-g-line shrink-0" aria-hidden="true" />
                       Service Notebook

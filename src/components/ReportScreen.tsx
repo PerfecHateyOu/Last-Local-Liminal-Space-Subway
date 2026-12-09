@@ -243,7 +243,7 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
                 <button
                   type="button"
                   onClick={() => setShowNotebook(true)}
-                  className="tap min-h-11 px-3 py-2 rounded bg-paper-ink hover:bg-[#2e312b] text-cream text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper-ink"
+                  className="tap min-h-[45px] min-w-[44px] px-3 py-2 rounded bg-paper-ink hover:bg-[#2e312b] text-cream text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper-ink"
                 >
                   <BookOpen className="w-3.5 h-3.5 text-g-line shrink-0" aria-hidden="true" />
                   Service Notebook
