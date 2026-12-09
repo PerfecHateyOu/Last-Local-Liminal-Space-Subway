@@ -158,6 +158,8 @@ export interface EvpTape {
   signalId: string;
   title: string;
   stop: string;
+  routeId?: 'G' | 'L' | '7';
+  stationName?: string;
   freq: string;
   transcript: string;
   gt: number;
@@ -348,10 +350,13 @@ export class EvpManager {
       this.recordT += dt;
       if (this.recordT >= EVP_RECORD_HOLD) {
         this.recordT = 0;
+        const stationName = stop !== null ? routeManager.getStopName(stop) : undefined;
         const tape: EvpTape = {
           signalId: sig.id,
           title: titleOf(sig),
           stop: stopLabel,
+          routeId: routeManager.routeId,
+          ...(stationName ? { stationName } : {}),
           freq: `${this.khz.toFixed(1)} kHz`,
           transcript: transcriptOf(sig),
           gt,

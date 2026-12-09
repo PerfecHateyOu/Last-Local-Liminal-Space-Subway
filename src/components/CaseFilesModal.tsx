@@ -7,7 +7,7 @@
  * 4. Endings & Achievements (8 escape endings + career investigation badges)
  */
 import React, { useState } from 'react';
-import { X, Eye, Award, Image as ImageIcon, Radio, CheckCircle2, Lock, Bookmark, FileText, ArrowLeft, Clock } from 'lucide-react';
+import { X, Eye, Award, Image as ImageIcon, Radio, CheckCircle2, Lock, Bookmark, BookOpen, FileText, ArrowLeft, Clock } from 'lucide-react';
 import { GameEngine } from '../game/gameState';
 import { PSYCH_CLASS, PSYCH_ENTRIES, PSYCH_IDS, entryState, loadArchive } from '../game/psychLog';
 import { EVP_SIGNALS, loadEvpArchive, transcriptOf, titleOf, EvpTape } from '../game/evpManager';
@@ -18,6 +18,7 @@ import { ECHOES, ECHO_CATEGORY_LABELS, countDiscoveredEchoes, loadEchoArchive } 
 import { formatDuration, formatTimestamp, loadRideReports, type RideReport } from '../game/rideReports';
 import { TapePlayButton } from './TapePlayButton';
 import { RideReportDetails } from './RideReportDetails';
+import { ServiceNotebook } from './ServiceNotebook';
 import { Overlay } from '../ui/Overlay';
 import { PolaroidPhoto } from '../types';
 import { StatusChip } from '../ui/StatusChip';
@@ -43,6 +44,7 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
   const [echoCarFilter, setEchoCarFilter] = useState<'all' | 0 | 1 | 2>('all');
   const [selectedPhoto, setSelectedPhoto] = useState<PolaroidPhoto | null>(null);
   const [selectedReport, setSelectedReport] = useState<RideReport | null>(null);
+  const [notebookReport, setNotebookReport] = useState<RideReport | null>(null);
   const tabRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
   // Esc closes an enlarged print first (its own Overlay is on top), then the Case Files.
 
@@ -460,14 +462,24 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
             <div className="space-y-4" data-testid="cf-reports-panel">
               {selectedReport ? (
                 <div className="space-y-3">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedReport(null)}
-                    className="tap inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-paper-2 border border-paper-line hover:border-paper-ink text-xs font-bold text-paper-ink"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                    Back to archived journeys
-                  </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedReport(null)}
+                      className="tap min-h-11 inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-paper-2 border border-paper-line hover:border-paper-ink text-xs font-bold text-paper-ink"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                      Back to archived journeys
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNotebookReport(selectedReport)}
+                      className="tap min-h-[44px] min-w-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded bg-paper-ink hover:bg-[#2e312b] text-cream text-xs font-bold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper-ink"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-g-line shrink-0" aria-hidden="true" />
+                      Service Notebook
+                    </button>
+                  </div>
                   <RideReportDetails report={selectedReport} standalone />
                 </div>
               ) : rideReports.length === 0 ? (
@@ -838,6 +850,15 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
             </button>
           </div>
         </Overlay>
+      )}
+      {/* Stop-grouped Service Notebook for an archived ride report (layer 60; Esc closes it first). */}
+      {notebookReport && (
+        <ServiceNotebook
+          report={notebookReport}
+          prints={allPhotos}
+          engine={engine}
+          onClose={() => setNotebookReport(null)}
+        />
       )}
     </>
   );
