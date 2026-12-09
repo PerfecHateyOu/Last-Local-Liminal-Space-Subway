@@ -41,7 +41,11 @@ test.describe('background intercom', () => {
     const r = await game(`${SETUP} ride(0); const tiers = [];
       for (const [san, t] of [[100, 0], [60, 1], [25, 2], [5, 3]]) { toTier(san, t); window.__calls = []; G.ts = 5; quiet(); G.intercomT = 0; advance(0.1);
         tiers.push([window.__calls[0], A.getIntercom().last.tier]); }
-      toTier(100, 0); G.ts = 5; quiet(); G.intercomT = 0; await sleep(200); key('KeyP'); await sleep(700);
+      toTier(100, 0); G.ts = 5; quiet(); G.intercomT = 0; await sleep(200); key('KeyP');
+      const fadeEnd = A.ac.currentTime + 0.7;
+      const deadline = performance.now() + 5000;
+      while (A.ac.currentTime < fadeEnd && performance.now() < deadline) await sleep(20);
+      if (A.ac.currentTime < fadeEnd) throw new Error('Web Audio clock did not reach the end of the pause fade');
       const bus = A.masterGain.gain.value; key('KeyP'); return { tiers, bus };`);
     expect(r.tiers).toEqual([[0, 0], [1, 1], [2, 2], [3, 3]]);
     expect(r.bus).toBeLessThan(0.02);

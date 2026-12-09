@@ -28,10 +28,11 @@ export class PassengerBehaviorManager {
     hasActiveAnomaly: boolean,
     gameTime: number,
     dt: number,
-    skip: readonly PersonObject[] = []
+    skip: readonly PersonObject[] = [],
+    random: () => number = Math.random
   ) {
     // Check if synchronized chorus should trigger
-    if (sanityTier >= 2 && Math.random() < 0.003 && gameTime > this.chorusUntil) {
+    if (sanityTier >= 2 && random() < 0.003 && gameTime > this.chorusUntil) {
       this.syncChorusActive = true;
       this.chorusUntil = gameTime + 4.5 + sanityTier * 1.5;
     } else if (gameTime > this.chorusUntil) {
@@ -118,9 +119,9 @@ export class PassengerBehaviorManager {
         // Idle commute behavior: reading, looking forward
         p.twitchTimer = (p.twitchTimer || 0) - dt;
         if (p.twitchTimer <= 0) {
-          p.twitchTimer = 3.0 + Math.random() * 4.0;
-          p.yaw = p.pose[0] + (Math.random() * 0.2 - 0.1);
-          p.pitch = p.pose[1] + (Math.random() * 0.15 - 0.05);
+          p.twitchTimer = 3.0 + random() * 4.0;
+          p.yaw = p.pose[0] + (random() * 0.2 - 0.1);
+          p.pitch = p.pose[1] + (random() * 0.15 - 0.05);
         }
         targetYaw = p.yaw ?? p.pose[0];
         targetPitch = p.pitch ?? p.pose[1];

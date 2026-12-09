@@ -277,6 +277,7 @@ export function buildOperatorCab(opts: OperatorCabOptions): OperatorCabHandle {
     shadowFigure,
     headlightCones,
     dispose: () => {
+      group.removeFromParent();
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();
     },
@@ -371,6 +372,7 @@ export function buildCarInteriorHardware(opts: CarHardwareOptions): CarHardwareH
   return {
     group,
     dispose: () => {
+      group.removeFromParent();
       for (const g of geos) g.dispose();
       for (const m of mats) m.dispose();
     },

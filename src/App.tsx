@@ -300,10 +300,6 @@ export default function App() {
     };
     fit();
     window.addEventListener('resize', fit);
-    window.addEventListener('orientationchange', () => {
-      setTimeout(fit, 120);
-      setTimeout(fit, 450);
-    });
 
     // Create Engine instance
     const engine = new GameEngine(scene, camera, renderer, isTouch);
@@ -312,6 +308,21 @@ export default function App() {
     // Registered after fit, so the renderer has its new size when the glitch target follows it.
     const fitGlitch = () => glitchPass.syncSize();
     window.addEventListener('resize', fitGlitch);
+    let orientationTimers: number[] = [];
+    const clearOrientationTimers = () => {
+      orientationTimers.forEach((timer) => window.clearTimeout(timer));
+      orientationTimers = [];
+    };
+    const handleOrientationChange = () => {
+      clearOrientationTimers();
+      orientationTimers = [120, 450].map((delay) =>
+        window.setTimeout(() => {
+          fit();
+          fitGlitch();
+        }, delay)
+      );
+    };
+    window.addEventListener('orientationchange', handleOrientationChange);
     const applyGraphicsState = (state: { pixelRatio: number; propDetail: 'low' | 'medium' | 'high' }) => {
       renderer.setPixelRatio(state.pixelRatio);
       renderer.setSize(window.innerWidth, window.innerHeight);
@@ -367,10 +378,11 @@ export default function App() {
       e.preventDefault();
       for (const f of glbFiles) {
         const buf = await f.arrayBuffer();
-        const ok = await modelLoader.loadCustomGLB(f.name, buf);
-        if (ok && engineRef.current) {
-          engineRef.current.hintText = `Blender model loaded: ${f.name}`;
-          engineRef.current.hintUntil = engineRef.current.GT + 3.5;
+        if (engineRef.current !== engine) return;
+        const ok = await modelLoader.loadCustomGLB(f.name, buf, {}, () => engineRef.current === engine);
+        if (ok && engineRef.current === engine) {
+          engine.hintText = `Blender model loaded: ${f.name}`;
+          engine.hintUntil = engine.GT + 3.5;
           triggerUpdate();
         }
       }
@@ -467,17 +479,23 @@ export default function App() {
     animId = requestAnimationFrame(animate);
 
     return () => {
+      if (engineRef.current === engine) engineRef.current = null;
       cancelAnimationFrame(animId);
       unsubscribeQuality();
       canvas.removeEventListener('webglcontextlost', handleContextLost, false);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
       window.removeEventListener('resize', fit);
       window.removeEventListener('resize', fitGlitch);
+      window.removeEventListener('orientationchange', handleOrientationChange);
+      clearOrientationTimers();
       window.removeEventListener('dragover', handleDragOver);
       window.removeEventListener('drop', handleDrop);
-      engine.carBuilder.dispose();
+      engine.dispose();
       glitchPass.dispose();
       renderer.dispose();
+      if (import.meta.env.MODE === 'test') {
+        for (const key of ['__G', '__R']) Reflect.deleteProperty(window, key);
+      }
       if (containerRef.current) containerRef.current.style.transform = '';
       if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
     };

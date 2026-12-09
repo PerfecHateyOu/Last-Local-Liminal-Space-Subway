@@ -196,6 +196,7 @@ export class PassingTrain {
   }
 
   public dispose() {
+    this.group.removeFromParent();
     this.tex.dispose();
     for (const g of this.geos) g.dispose();
     for (const m of this.mats) m.dispose();

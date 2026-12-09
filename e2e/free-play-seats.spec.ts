@@ -104,14 +104,14 @@ test.describe('route maps', () => {
       const results = [];
       for (const [index, map] of G.carBuilder.maps.entries()) {
         const original = map.canvas.toDataURL();
-        const random = Math.random;
+        const random = G.random;
         let anomaly;
         try {
           const rolls = [index / G.carBuilder.maps.length, 0.1];
-          Math.random = () => rolls.shift() ?? 0.1;
+          G.random = () => rolls.shift() ?? 0.1;
           anomaly = G.anomalyMgr.createAnomaly('mapstop', 0);
         } finally {
-          Math.random = random;
+          G.random = random;
         }
         anomaly.apply();
         const changed = original !== map.canvas.toDataURL();

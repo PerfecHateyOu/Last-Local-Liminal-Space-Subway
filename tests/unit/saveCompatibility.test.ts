@@ -358,4 +358,150 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(safeReadJson<Record<string, any>>('gtrain-psychlog', {}, mixedStore).adswap.caught).toBe(3);
     expect(safeReadJson<unknown[]>('gtrain-ride-reports', [], mixedStore)).toHaveLength(1);
   });
+
+  it('repairs ready schema-v1 saves containing legacy { first, count } entries and merges legacy-only endings idempotently', () => {
+    const store = new MemoryStorage();
+    store.setItem(SAVE_META_KEY, JSON.stringify({ version: 1, status: 'ready', migratedAt: 42 }));
+    store.setItem('gtrain-endings', JSON.stringify({ secret_mask: { first: 71, count: 3 } }));
+    const oldLegacy = JSON.stringify({
+      secret_mask: { discoveredAt: 71, count: 2 },
+      dawn_horizon: { discoveredAt: 19, count: 1 },
+    });
+    store.setItem('courtSq_endingsArchive', oldLegacy);
+
+    const first = ensureSaveCompatibility(store, 99);
+    expect(first.status).toBe('up_to_date');
+    expect(safeReadJson('gtrain-endings', {}, store)).toEqual({
+      secret_mask: { id: 'secret_mask', discoveredAt: 71, count: 3 },
+      dawn_horizon: { id: 'dawn_horizon', discoveredAt: 19, count: 1 },
+    });
+    // Legacy key remains preserved intact
+    expect(store.getItem('courtSq_endingsArchive')).toBe(oldLegacy);
+
+    // Second pass is strictly idempotent
+    const second = ensureSaveCompatibility(store, 150);
+    expect(second.status).toBe('up_to_date');
+    expect(safeReadJson('gtrain-endings', {}, store)).toEqual({
+      secret_mask: { id: 'secret_mask', discoveredAt: 71, count: 3 },
+      dawn_horizon: { id: 'dawn_horizon', discoveredAt: 19, count: 1 },
+    });
+  });
+
+  it('rejects malformed domain payloads, unsupported routes, invalid counters, and unsafe keys without mutating existing saves', () => {
+    const store = new MemoryStorage();
+    seedLegacyFixture(store);
+    const snapshot = new Map(store.data);
+
+    const badPayloads: Array<Record<string, unknown>> = [
+      { 'gtrain-tapes': ['not-a-tape'] },
+      { 'gtrain-tapes': { conductor: { first: 1, count: '1' } } },
+      { 'gtrain-tapes': { conductor: { first: -5, count: 1 } } },
+      { 'gtrain-runs': [{ date: -10 }] },
+      { 'gtrain-runs': [{ date: 1000, route: 'X' }] },
+      { 'gtrain-runs': [{ date: 1000, acc: { correct: -1, miss: 0, fp: 0 } }] },
+      { 'gtrain-psychlog': { adswap: { seen: 1, caught: 0, first: 100, routes: ['Z'] } } },
+      { 'gtrain-polaroids': [{ id: 'p1', timestamp: 1, dataUrl: 'javascript:alert(1)', carIndex: 1, routeId: 'G', segIdx: 0, stop: '2', developed: true, framed: [], caught: [], hasAnomalyInFrustum: false, exposureQuality: 90 }] },
+      { 'gtrain-polaroids': [{ id: 'p1', timestamp: 1, dataUrl: '', carIndex: 9, routeId: 'G', segIdx: 0, stop: '2', developed: true, framed: [], caught: [], hasAnomalyInFrustum: false, exposureQuality: 90 }] },
+      { 'gtrain-achievements': { first_anomaly: { unlockedAt: -1 } } },
+      { 'gtrain-echoes': { expired_transfer: { first: 100, count: 0 } } },
+      { 'gtrain-echoes': { expired_transfer: { first: 100, count: 1, routeId: 'Q' } } },
+      { 'gtrain-endings': { dawn_horizon: { discoveredAt: 100, count: 0 } } },
+      { 'gtrain-settings': { musicVolume: 'loud' } },
+      { 'gtrain-settings': { keyBindings: { flag: 123 } } },
+    ];
+
+    for (const bad of badPayloads) {
+      const res = importSaveBundle(
+        JSON.stringify({
+          app: 'last-local',
+          schemaVersion: 1,
+          exportedAt: 1710000000000,
+          data: { 'gtrain-settings': { musicVolume: 0.2 }, ...bad },
+        }),
+        store
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error).toBe('invalid_format');
+      expect(store.data).toEqual(snapshot);
+    }
+
+    // Prototype pollution payloads (raw JSON containing __proto__, constructor, prototype)
+    const unsafeJsonPayloads = [
+      '{"app":"last-local","schemaVersion":1,"exportedAt":1,"data":{"gtrain-tapes":{"__proto__":{"first":1,"count":1}}}}',
+      '{"app":"last-local","schemaVersion":1,"exportedAt":1,"data":{"gtrain-settings":{"constructor":{"polluted":true}}}}',
+      '{"app":"last-local","schemaVersion":1,"exportedAt":1,"data":{"gtrain-endings":{"prototype":{"discoveredAt":1,"count":1}}}}',
+    ];
+    for (const raw of unsafeJsonPayloads) {
+      const res = importSaveBundle(raw, store);
+      expect(res.ok).toBe(false);
+      expect(res.error).toBe('invalid_format');
+      expect(store.data).toEqual(snapshot);
+    }
+  });
+
+  it('aborts import cleanly on snapshot read failure, enforces read-only meta on fresh store, and rolls back on post-write storage failure', () => {
+    // 1. Storage read failure during snapshot aborts without touching anything
+    const unreadable: StorageLike = {
+      getItem: () => {
+        throw new Error('SecurityError');
+      },
+      setItem: () => {
+        throw new Error('Should not write');
+      },
+      removeItem: () => {
+        throw new Error('Should not remove');
+      },
+    };
+    const blockedRes = importSaveBundle(
+      JSON.stringify({ app: 'last-local', schemaVersion: 1, exportedAt: 1, data: { 'gtrain-runs': [{ date: 10 }] } }),
+      unreadable
+    );
+    expect(blockedRes.ok).toBe(false);
+    expect(blockedRes.error).toBe('blocked');
+
+    // 2. Fresh store with future schema meta triggers read-only protection inside importSaveBundle
+    resetSaveManagerStateForTests();
+    const futureStore = new MemoryStorage();
+    futureStore.data.set(SAVE_META_KEY, JSON.stringify({ version: SAVE_SCHEMA_VERSION + 2, status: 'ready', migratedAt: 1 }));
+    futureStore.data.set('gtrain-runs', JSON.stringify([{ date: 55 }]));
+    const roRes = importSaveBundle(
+      JSON.stringify({ app: 'last-local', schemaVersion: 1, exportedAt: 2, data: { 'gtrain-runs': [{ date: 99 }] } }),
+      futureStore
+    );
+    expect(roRes.ok).toBe(false);
+    expect(roRes.error).toBe('readonly');
+    expect(isSaveReadOnly()).toBe(true);
+    expect(safeReadJson<any[]>('gtrain-runs', [], futureStore)).toEqual([{ date: 55 }]);
+
+    // 3. Failure during post-write ensureSaveCompatibility metadata write rolls back imported keys
+    resetSaveManagerStateForTests();
+    const map = new Map<string, string>([['gtrain-runs', JSON.stringify([{ date: 100 }])]]);
+    let armed = true;
+    const failMetaStore: StorageLike = {
+      getItem: (k) => (map.has(k) ? map.get(k)! : null),
+      setItem: (k, v) => {
+        if (armed && k === SAVE_META_KEY) {
+          armed = false;
+          throw new Error('Blocked metadata write');
+        }
+        map.set(k, v);
+      },
+      removeItem: (k) => {
+        map.delete(k);
+      },
+    };
+    const rollbackRes = importSaveBundle(
+      JSON.stringify({
+        app: 'last-local',
+        schemaVersion: 1,
+        exportedAt: 3,
+        data: { 'gtrain-runs': [{ date: 200 }], 'gtrain-tapes': { conductor: { first: 200, count: 1 } } },
+      }),
+      failMetaStore
+    );
+    expect(rollbackRes.ok).toBe(false);
+    expect(rollbackRes.error).toBe('blocked');
+    expect(map.get('gtrain-runs')).toBe(JSON.stringify([{ date: 100 }]));
+    expect(map.has('gtrain-tapes')).toBe(false);
+  });
 });

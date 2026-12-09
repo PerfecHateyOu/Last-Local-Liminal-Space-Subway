@@ -384,5 +384,7 @@ export class TrestleBuilder {
     });
     texs.forEach((t) => t.dispose());
     geos.forEach((g) => g.dispose());
+    this.group.removeFromParent().clear();
+    this.steelGroup.removeFromParent().clear();
   }
 }

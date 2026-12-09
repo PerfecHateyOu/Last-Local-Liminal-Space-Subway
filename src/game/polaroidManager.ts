@@ -95,20 +95,25 @@ export class PolaroidManager {
   public onStateChanged?: () => void;
   public onPhotoSnapped?: (photo: PolaroidPhoto) => void;
 
-  /** A new ride: fresh film, empty album, camera lowered. */
-  public reset() {
+  /** Cancel pending develop/flash timers without clearing captured photos (safe on engine teardown). */
+  public cancelPendingTimers() {
     if (this.developTimer) clearTimeout(this.developTimer);
     if (this.flashTimer) clearTimeout(this.flashTimer);
     this.developTimer = null;
     this.flashTimer = null;
+    this.isDeveloping = false;
+    this.flashActive = false;
+    this.flashUntil = 0;
+  }
+
+  /** A new ride: fresh film, empty album, camera lowered. */
+  public reset() {
+    this.cancelPendingTimers();
     this.isViewfinderOpen = false;
     this.isAlbumOpen = false;
     this.remainingFilm = STARTING_FILM;
     this.photos = [];
     this.lastCapturedPhoto = null;
-    this.isDeveloping = false;
-    this.flashActive = false;
-    this.flashUntil = 0;
     this.notify();
   }
 

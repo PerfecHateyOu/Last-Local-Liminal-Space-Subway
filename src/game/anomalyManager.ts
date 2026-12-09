@@ -19,7 +19,7 @@ export class AnomalyManager {
   private catalog: Record<string, AnomalyDef> = {};
   private pools: string[][] = [[], [], [], []];
 
-  constructor(carBuilder: SubwayCarBuilder) {
+  constructor(carBuilder: SubwayCarBuilder, private readonly random: () => number = Math.random) {
     this.carBuilder = carBuilder;
     this.initCatalog();
   }
@@ -32,7 +32,7 @@ export class AnomalyManager {
     // read an ad's letters, however hard you look.
     const near = (x: number) => Math.abs(x) <= NEAR_X;
     const freeAd = (usedTids: Set<string>, nearOnly = false): AdObject | null => {
-      const shuffled = shuffle(cb.acrossAds.filter((a) => !nearOnly || near(a.mesh.position.x)));
+      const shuffled = shuffle(cb.acrossAds.filter((a) => !nearOnly || near(a.mesh.position.x)), this.random);
       return shuffled.find((a) => !usedTids.has(a.tid)) || null;
     };
 
@@ -46,7 +46,7 @@ export class AnomalyManager {
           const h = ad.def.h;
           const idx = [...h].map((c, i) => (SWAP_CHAR_MAP[c] ? i : -1)).filter((i) => i >= 0);
           if (!idx.length) return null;
-          const i = idx[Math.floor(Math.random() * idx.length)];
+          const i = idx[Math.floor(this.random() * idx.length)];
           const swapped = h.slice(0, i) + SWAP_CHAR_MAP[h[i]] + h.slice(i + 1);
 
           return {
@@ -67,10 +67,10 @@ export class AnomalyManager {
       sticker: {
         tier: 0,
         make: () => {
-          const shuffledPanes = shuffle(cb.panes.filter((p) => near(p.x)));
+          const shuffledPanes = shuffle(cb.panes.filter((p) => near(p.x)), this.random);
           const p = shuffledPanes[0];
           if (!p) return null;
-          const kind = Math.random() < 0.5 ? 'sticker' : 'stain';
+          const kind = this.random() < 0.5 ? 'sticker' : 'stain';
 
           return {
             tids: [p.tid],
@@ -90,7 +90,7 @@ export class AnomalyManager {
       lighttemp: {
         tier: 0,
         make: () => {
-          const shuffledLights = shuffle(cb.lightSegs.filter((l) => near(alongCarX(l.m))));
+          const shuffledLights = shuffle(cb.lightSegs.filter((l) => near(alongCarX(l.m))), this.random);
           const l = shuffledLights[0];
           if (!l) return null;
 
@@ -130,8 +130,8 @@ export class AnomalyManager {
       mapstop: {
         tier: 1,
         make: () => {
-          const m = cb.maps[Math.floor(Math.random() * cb.maps.length)];
-          const v = Math.random() < 0.6 ? 'extra' : 'color';
+          const m = cb.maps[Math.floor(this.random() * cb.maps.length)];
+          const v = this.random() < 0.6 ? 'extra' : 'color';
 
           return {
             tids: [m.tid],
@@ -281,7 +281,7 @@ export class AnomalyManager {
             'Because you didn\u2019t ask.',
             'Two more. Don\u2019t count them.',
           ];
-          const line = lines[Math.floor(Math.random() * lines.length)];
+          const line = lines[Math.floor(this.random() * lines.length)];
 
           return {
             tids: [dad.tid],
@@ -347,11 +347,11 @@ export class AnomalyManager {
    * nothing is left at all.
    */
   public pickPoolTier(currentTier: number, stop: number, exclude: ReadonlySet<string> = new Set()): string | null {
-    let t = Math.random() < 0.7 ? currentTier : Math.floor(Math.random() * (currentTier + 1));
+    let t = this.random() < 0.7 ? currentTier : Math.floor(this.random() * (currentTier + 1));
     if (t === 3 && stop < 10) t = 2;
     for (let tt = t; tt >= 0; tt--) {
       const pool = this.pools[tt].filter((id) => !exclude.has(id));
-      if (pool.length) return pool[Math.floor(Math.random() * pool.length)];
+      if (pool.length) return pool[Math.floor(this.random() * pool.length)];
     }
     return null;
   }

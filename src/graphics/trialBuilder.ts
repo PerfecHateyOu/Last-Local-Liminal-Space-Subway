@@ -24,6 +24,7 @@ export class TrialBuilder {
   public tileMat!: THREE.MeshLambertMaterial;
   public open: TrialOpening[] = [];
   public textureGen: TextureGenerator;
+  private disposed = false;
 
   constructor(scene: THREE.Scene, maxAniso: number = 8) {
     this.group = new THREE.Group();
@@ -148,6 +149,26 @@ export class TrialBuilder {
     const mainLight = new THREE.PointLight(0xfff0d0, 0.75, 16, 1.6);
     mainLight.position.set(0, 3.2, -1);
     this.group.add(mainLight);
+  }
+
+  public dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    this.group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      geometries.add(object.geometry);
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        materials.add(material);
+      }
+    });
+    for (const geometry of geometries) geometry.dispose();
+    for (const material of materials) material.dispose();
+    for (const opening of this.open) opening.st.dispose();
+    this.textureGen.dispose();
+    this.open.length = 0;
+    this.group.removeFromParent().clear();
   }
 
   public setSignText(opening: TrialOpening, text: string) {

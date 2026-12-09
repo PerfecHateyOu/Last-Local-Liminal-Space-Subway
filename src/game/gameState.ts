@@ -18,6 +18,7 @@ import {
   RESTRAINT_GRACE,
   SAN,
   SEGS,
+  cloneRuntimeSegment,
   SUS,
   TA,
   TD,
@@ -45,6 +46,7 @@ import { evp, EVP_SIGNALS } from './evpManager';
 import { passengerBehavior } from './passengerBehavior';
 import { carLife } from './carLife';
 import { shuffle } from './shuffle';
+import { deriveSeededStream, type SeededRng } from './seededRng';
 import { PassingTrain } from '../graphics/passingTrain';
 import { routeManager } from './routeManager';
 import { routeText, fillRoute } from './routeText';
@@ -137,6 +139,18 @@ import {
   TrialState,
 } from '../types';
 
+export type RideRandomDomain =
+  | 'anomalies'
+  | 'cosmetic'
+  | 'dialogue'
+  | 'evp'
+  | 'parents'
+  | 'passengers'
+  | 'trial'
+  | 'vitals';
+
+export type VisualAudioCueKind = 'essential' | 'ambient';
+
 export class GameEngine {
   public phase: GamePhase = 'menu';
   public GT: number = 0;
@@ -170,6 +184,16 @@ export class GameEngine {
   public readonly life = carLife;
   /** Deterministic ride seed partitioned into independent subsystem PRNG streams. */
   public rideSeed: number = 0x4c415354;
+  private readonly randomStreams = new Map<RideRandomDomain, SeededRng>();
+
+  public random(domain: RideRandomDomain): number {
+    let stream = this.randomStreams.get(domain);
+    if (!stream) {
+      stream = deriveSeededStream(this.rideSeed, domain);
+      this.randomStreams.set(domain, stream);
+    }
+    return stream.next();
+  }
   /** Isolated ambient horror controller for Cars A & C + subtle global observational cues (Story Mode only). */
   public readonly ambientHorror = new AmbientCarHorrorController(0x4c415354);
   private carATubeIndices: number[] = [];
@@ -300,6 +324,7 @@ export class GameEngine {
   public hintText: string = '';
   public visualCueText: string = '';
   public visualCueUntil: number = 0;
+  public visualCueKind: VisualAudioCueKind = 'ambient';
   public clackD: number = 6;
   public whisperT: number = 20;
   public intercomT: number = INTERCOM_FIRST[0]; // ride-time countdown to the next background announcement
@@ -489,12 +514,35 @@ export class GameEngine {
       .map((l, i) => (l.tid.startsWith('light:c') ? i : -1))
       .filter((i) => i >= 0);
     this.trialBuilder = new TrialBuilder(scene);
-    this.anomalyMgr = new AnomalyManager(this.carBuilder);
-
-    this.misleadStop = Math.random() < CFG.misleadChance ? 9 : 0;
+    this.anomalyMgr = new AnomalyManager(this.carBuilder, () => this.random('anomalies'));
 
     // Switching lines renames what's in view straight away, not at the next stretch.
-    routeManager.onRouteChanged = () => this.renameStations();
+    routeManager.onRouteChanged = this.handleRouteChanged;
+  }
+
+  private readonly handleRouteChanged = () => this.renameStations();
+  private disposed = false;
+
+  /** Explicit idempotent teardown releasing route hooks, timers, audio transients, and scene resources. */
+  public dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (routeManager.onRouteChanged === this.handleRouteChanged) {
+      routeManager.onRouteChanged = undefined;
+    }
+    this.onStateChange = undefined;
+    this.onReportReady = undefined;
+    this.Q.length = 0;
+    this.cutsceneOnEnd = null;
+    this.stopTape();
+    evp.lower();
+    polaroidManager.cancelPendingTimers();
+    audioEngine.silenceRide();
+    this.ambientHorror.clearActive(this.ambientCallbacks);
+    for (const anomaly of this.active) anomaly.revert();
+    this.active.length = 0;
+    this.trialBuilder.dispose();
+    this.carBuilder.dispose();
   }
 
   /**
@@ -581,11 +629,19 @@ export class GameEngine {
     this.notifyUI();
   }
 
-  /** Emits a compact non-spoilery visual audio cue when the player enables Visual audio cues in Accessibility. */
-  public emitVisualCue(text: string, dur: number = 2.5) {
+  /**
+   * Emits a compact non-spoilery visual audio cue when the player enables Visual audio cues in Accessibility.
+   * Essential gameplay cues (arrival/trial chimes, doors, EVP lock/save, flag note) are distinguished from
+   * decorative ambience and cannot be overwritten by an ambient cue while still active.
+   */
+  public emitVisualCue(text: string, dur: number = 2.5, kind: VisualAudioCueKind = 'ambient') {
     if (!settings.get().visualAudioCues || this.phase === 'menu' || this.phase === 'end') return;
+    if (kind === 'ambient' && this.visualCueKind === 'essential' && this.GT < this.visualCueUntil) {
+      return;
+    }
     this.visualCueText = text;
     this.visualCueUntil = this.GT + dur;
+    this.visualCueKind = kind;
     this.notifyUI();
   }
 
@@ -692,10 +748,12 @@ export class GameEngine {
 
   public newGame(seed?: number) {
     this.rideSeed = typeof seed === 'number' ? seed >>> 0 : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 0x4c415354;
+    this.randomStreams.clear();
     this.earlyArrivalCue.reset();
     this.ambientHorror.reset(this.ambientCallbacks, this.rideSeed);
     this.life.setSeed(this.rideSeed);
     this.freePlayCtrl.reset();
+    audioEngine.stopTransients();
     audioEngine.setBedLevel(1.0, 0.2);
     this.Q = [];
     this.GT = 0;
@@ -771,12 +829,14 @@ export class GameEngine {
     const extra = [...CALM_CHATS];
     this.chatSwap = {};
     for (const i of [0, 1, 2]) {
-      if (extra.length && Math.random() < 0.5) this.chatSwap[i] = extra.splice(Math.floor(Math.random() * extra.length), 1)[0];
+      if (extra.length && this.random('dialogue') < 0.5) {
+        this.chatSwap[i] = extra.splice(Math.floor(this.random('dialogue') * extra.length), 1)[0];
+      }
     }
     this.heartBpm = HEART_BPM[0];
     this.heartNextAt = 0;
     this.heartBeats = [];
-    this.intercomT = INTERCOM_FIRST[0] + Math.random() * (INTERCOM_FIRST[1] - INTERCOM_FIRST[0]);
+    this.intercomT = INTERCOM_FIRST[0] + this.random('vitals') * (INTERCOM_FIRST[1] - INTERCOM_FIRST[0]);
     this.intercomCount = 0;
     this.intercomUntil = 0;
     this.glitch = null;
@@ -812,8 +872,8 @@ export class GameEngine {
     this.breathBpm = 0;
     this.breathDepth = 0;
     this.psychLog = null;
-    evp.newRun();
-    this.misleadStop = Math.random() < CFG.misleadChance ? 9 : 0;
+    evp.newRun(() => this.random('evp'));
+    this.misleadStop = this.random('anomalies') < CFG.misleadChance ? 9 : 0;
     // Clear on-screen text too: with its timer zeroed, expiry never clears leftover text.
     this.subHtml = '';
     this.paText = '';
@@ -823,6 +883,7 @@ export class GameEngine {
     this.paUntil = 0;
     this.hintUntil = 0;
     this.visualCueUntil = 0;
+    this.visualCueKind = 'ambient';
     this.choice = null;
     this.cutscene = null;
     this.cutsceneOnEnd = null;
@@ -860,7 +921,7 @@ export class GameEngine {
     cb.parents.forEach((p) => {
       p.g.visible = !this.freePlay;
       p.mode = 'phone';
-      p.until = 2 + Math.random() * 3;
+      p.until = 2 + this.random('parents') * 3;
       p.holdUntil = 0;
       p.force = false;
       p.frozen = false;
@@ -1138,7 +1199,7 @@ export class GameEngine {
 
     this.segIdx = idx;
     const { stop, crowd, final, cruise } = SEGS[idx];
-    this.seg = this.freePlay ? { stop, crowd, final, cruise, anoms: 0 } : SEGS[idx];
+    this.seg = this.freePlay ? { stop, crowd, final, cruise, anoms: 0 } : cloneRuntimeSegment(SEGS[idx]);
     const seg = this.seg;
     this.phase = 'ride';
     this.ts = 0;
@@ -1258,7 +1319,9 @@ export class GameEngine {
     const trestle = Number.isFinite(this.trestleExitAt) || this.trestleEnterAt !== null;
     if (seg.b || seg.restraint || seg.stop === 13 || trestle || settings.effectsReduced()) return;
     const latest = TA + this.cruiseOf(seg) - 10 - PassingTrain.duration(this.topSpeed);
-    if (latest > 8 && Math.random() < GameEngine.PASS_CHANCE) this.passAt = 8 + Math.random() * (latest - 8);
+    if (latest > 8 && this.random('cosmetic') < GameEngine.PASS_CHANCE) {
+      this.passAt = 8 + this.random('cosmetic') * (latest - 8);
+    }
   }
 
   /**
@@ -1282,12 +1345,12 @@ export class GameEngine {
     // Braking starts at TA + cruise.
     const earliest = TA + 3;
     const latest = TA + cruise - GameEngine.TUBE_FLICKER_CLEAR - GameEngine.TUBE_FLICKER_S;
-    if (!this.freePlay && !settings.effectsReduced() && latest > earliest && Math.random() < GameEngine.TUBE_FLICKER_CHANCE) {
-      this.tubeFlickerAt = earliest + Math.random() * (latest - earliest);
+    if (!this.freePlay && !settings.effectsReduced() && latest > earliest && this.random('cosmetic') < GameEngine.TUBE_FLICKER_CHANCE) {
+      this.tubeFlickerAt = earliest + this.random('cosmetic') * (latest - earliest);
     }
     // Whether the conductor speaks doesn't depend on the stretch (no chat/no-chat tell for Stops
     // 4, 6 and 9); only when does, so it never talks over a scripted line.
-    if (cruise > 18 && Math.random() < GameEngine.CONDUCTOR_CHANCE) {
+    if (cruise > 18 && this.random('cosmetic') < GameEngine.CONDUCTOR_CHANCE) {
       this.conductorFree = this.conductorSlots(seg);
       this.conductorAt = this.pickIn(this.conductorFree);
     }
@@ -1325,7 +1388,7 @@ export class GameEngine {
   private pickIn(ranges: [number, number][]): number | null {
     const total = ranges.reduce((n, [s, e]) => n + (e - s), 0);
     if (total <= 0) return null;
-    let r = Math.random() * total;
+    let r = this.random('cosmetic') * total;
     for (const [s, e] of ranges) {
       if (r <= e - s) return s + r;
       r -= e - s;
@@ -1340,7 +1403,7 @@ export class GameEngine {
 
   /** Play one garbled conductor line, through setPA so it's subtitled and the music ducks. */
   private playConductor() {
-    const v = Math.floor(Math.random() * CONDUCTOR_LINES.length) + 1; // 1, 2, or 3
+    const v = Math.floor(this.random('cosmetic') * CONDUCTOR_LINES.length) + 1; // 1, 2, or 3
     audioEngine.conductorBroadcast(v);
     this.setPA(CONDUCTOR_LINES[v - 1], GameEngine.CONDUCTOR_S, { speak: false });
   }
@@ -1374,7 +1437,7 @@ export class GameEngine {
       Math.abs(segs[i].m.getWorldPosition(this.tmpVec1).x - this.camera.position.x) <= 9
     );
     if (!ok.length) return -1;
-    const i = ok[Math.floor(Math.random() * ok.length)];
+    const i = ok[Math.floor(this.random('cosmetic') * ok.length)];
     this.tubeFlicker = { i, until: this.GT + GameEngine.TUBE_FLICKER_S };
     audioEngine.thirdRailSpark();
     this.emitVisualCue('[Overhead ballast spark]', 2.0);
@@ -1390,7 +1453,7 @@ export class GameEngine {
     // you look away, so leave it a few seconds), instead of being dropped unseen.
     const latest = Math.max(6, this.lastChanceOf(seg) - 4);
     for (let i = 0; i < n; i++) {
-      times.push(6 + Math.random() * (latest - 6));
+      times.push(6 + this.random('anomalies') * (latest - 6));
     }
     times.sort((a, b) => a - b);
 
@@ -1398,9 +1461,9 @@ export class GameEngine {
     (seg.forced || []).forEach((f) => {
       const id =
         f === 'parent'
-          ? Math.random() < 0.5 ? 'momface' : 'dadanswer'
+          ? this.random('anomalies') < 0.5 ? 'momface' : 'dadanswer'
           : f === 'crit'
-          ? ['momface', 'dadanswer', 'empty'][Math.floor(Math.random() * 3)]
+          ? ['momface', 'dadanswer', 'empty'][Math.floor(this.random('anomalies') * 3)]
           : f;
       const anom = this.anomalyMgr.createAnomaly(id, times[ti++]);
       if (anom) {
@@ -1541,10 +1604,15 @@ export class GameEngine {
     }
 
     this.sched(0.35, () => {
-      this.earlyArrivalCue.play(
-        routeManager.routeId, seg.stop, (altered) => audioEngine.chime(altered),
-      );
-      this.emitVisualCue('[Station arrival chime]', 2.2);
+      this.earlyArrivalCue.play(routeManager.routeId, seg.stop, (altered) => {
+        const audible = audioEngine.chime(altered);
+        this.emitVisualCue(
+          altered ? '[Arrival chime: high → middle]' : '[Arrival chime: high → low]',
+          2.2,
+          'essential'
+        );
+        return audible || settings.get().visualAudioCues;
+      });
     });
     const openAt = 0.35 + (tick === 'doors' ? 1.15 : 1.95);
 
@@ -1692,7 +1760,7 @@ export class GameEngine {
       this.say(1, fillRoute(`${13 - stop} more stops to {terminus}.`), 2.5);
     }
     audioEngine.chime();
-    this.emitVisualCue('[Departure door chime]', 2.0);
+    this.emitVisualCue('[Departure door chime]', 2.0, 'essential');
     this.sched(1.4, () => {
       this.doorTarget = 0;
     });
@@ -1751,7 +1819,7 @@ export class GameEngine {
       candidates = pool.filter((l) => (!l.needsSus || this.sus > 0) && l.line !== this.maskLast);
       if (!candidates.length) candidates = pool;
     }
-    const pick = shuffle(candidates)[0];
+    const pick = shuffle(candidates, () => this.random('dialogue'))[0];
     this.maskUsed.add(pick.line);
     this.maskLast = pick.line;
     return pick;
@@ -1771,7 +1839,7 @@ export class GameEngine {
       { txt: L.calm, val: 'calm' },
       { txt: L.off[0], val: 'off' },
       { txt: L.off[1], val: 'off' },
-    ]);
+    ], () => this.random('dialogue'));
 
     const win = (t >= 2 ? 5.0 : 6.5) + (this.isTouch ? 0.5 : 0);
 
@@ -1801,7 +1869,7 @@ export class GameEngine {
             });
           }
         } else if (val === 'calm') {
-          this.say(L.who, ['Good.', 'Okay, good.', 'Alright.'][Math.floor(Math.random() * 3)], 2.2);
+          this.say(L.who, ['Good.', 'Okay, good.', 'Alright.'][Math.floor(this.random('dialogue') * 3)], 2.2);
           this.releaseParent(p);
           if (!this.freePlay) {
             this.rideCollector.addDecision({
@@ -1819,7 +1887,7 @@ export class GameEngine {
           this.addSanity(SAN.maskFail, 'Mask slip');
           this.say(
             L.who,
-            ['Why would you say that?', 'What\u2019s gotten into you?', 'Don\u2019t talk like that.'][Math.floor(Math.random() * 3)],
+            ['Why would you say that?', 'What\u2019s gotten into you?', 'Don\u2019t talk like that.'][Math.floor(this.random('dialogue') * 3)],
             2.8
           );
           this.releaseParent(p);
@@ -2399,7 +2467,7 @@ export class GameEngine {
       C.gT -= dt;
       if (C.gT <= 0) {
         C.gT = 0.18;
-        if (Math.random() < C.glitch * 0.4) {
+        if (this.random('cosmetic') < C.glitch * 0.4) {
           // Trigger dynamic glitch re-render in UI
           this.notifyUI();
         }
@@ -2508,7 +2576,7 @@ export class GameEngine {
       this.railClackT -= dt * (speed / 13);
       if (this.railClackT <= 0) {
         this.railImpulse = 1.0;
-        this.railClackT = 1.0 + Math.random() * 0.6;
+        this.railClackT = 1.0 + this.random('cosmetic') * 0.6;
       }
     } else {
       phaseShakeMult = 0;
@@ -2586,8 +2654,9 @@ export class GameEngine {
       if (settings.get().smoothWalking) {
         // Friction plus a push toward the input: settles at exactly the input (full speed).
         const WALK_FRICTION = 10;
-        this.walkVelFwd += (this.moveFwd - this.walkVelFwd) * WALK_FRICTION * dt;
-        this.walkVelRight += (this.moveRight - this.walkVelRight) * WALK_FRICTION * dt;
+        const walkAlpha = Math.min(1, WALK_FRICTION * dt);
+        this.walkVelFwd += (this.moveFwd - this.walkVelFwd) * walkAlpha;
+        this.walkVelRight += (this.moveRight - this.walkVelRight) * walkAlpha;
         if (this.moveFwd === 0 && Math.abs(this.walkVelFwd) < 0.002) this.walkVelFwd = 0;
         if (this.moveRight === 0 && Math.abs(this.walkVelRight) < 0.002) this.walkVelRight = 0;
       } else {
@@ -2829,7 +2898,8 @@ export class GameEngine {
       this.GT,
       dt,
       // The parents' heads and yaw/pitch belong to updateParents and the watching check.
-      this.carBuilder.parents
+      this.carBuilder.parents,
+      () => this.random('passengers')
     );
     const approachingStation =
       this.phase === 'ride' && !!seg && this.ts >= this.segLen(seg) - TD && this.speed > 0.3;
@@ -2905,12 +2975,12 @@ export class GameEngine {
     const tape = evp.update(dt, this.phase === 'ride' && seg ? seg.stop : null, this.GT, seg ? `${seg.stop}${seg.b ? 'b' : ''}` : '');
     const nowEvpLocked = evp.raised && !!evp.locked;
     if (nowEvpLocked && !this.evpWasLocked) {
-      this.emitVisualCue('[Radio carrier signal locked]', 2.0);
+      this.emitVisualCue('[Radio carrier signal locked]', 2.0, 'essential');
     }
     this.evpWasLocked = nowEvpLocked;
     if (tape) {
       audioEngine.blip();
-      this.emitVisualCue(`[EVP tape saved: ${tape.title}]`, 2.4);
+      this.emitVisualCue(`[EVP tape saved: ${tape.title}]`, 2.4, 'essential');
       if (!this.freePlay) {
         this.rideCollector.addEvent({
           kind: 'evidence',
@@ -2936,7 +3006,11 @@ export class GameEngine {
       this.lastDoorTarget = this.doorTarget;
       const opening = this.doorTarget > 0.5;
       audioEngine.doorPneumatic(opening);
-      this.emitVisualCue(opening ? '[Door pneumatic hiss — doors opening]' : '[Door chime — doors closing]', 2.4);
+      this.emitVisualCue(
+        opening ? '[Door pneumatic hiss — doors opening]' : '[Door chime — doors closing]',
+        2.4,
+        'essential'
+      );
     }
     this.doorOpen += (this.doorTarget - this.doorOpen) * (1 - Math.exp(-7 * dt));
     this.carBuilder.farLeaves.forEach((l) => {
@@ -3050,7 +3124,7 @@ export class GameEngine {
     if (this.tier >= 2) {
       this.whisperT -= dt;
       if (this.whisperT <= 0) {
-        this.whisperT = 14 + Math.random() * 12;
+        this.whisperT = 14 + this.random('cosmetic') * 12;
         audioEngine.whisper(2.4, { tier: this.tier, distant: true });
         this.emitVisualCue('[Distant whisper through tunnel static]', 2.0);
       }
@@ -3085,7 +3159,7 @@ export class GameEngine {
           this.segFlags.push({ tid: this.flagTid, gt: this.GT });
           // Same sound for every flag, so it never tells the player whether they were right.
           audioEngine.flagRegistered();
-          this.emitVisualCue('[Observation noted]', 1.6);
+          this.emitVisualCue('[Observation noted]', 1.6, 'essential');
         }
         this.flagLock = true;
         this.notedT = this.GT;
@@ -3117,17 +3191,17 @@ export class GameEngine {
       } else if (this.GT >= (p.until || 0)) {
         if (p.mode === 'player') {
           if (this.GT >= (p.holdUntil || 0)) {
-            p.mode = Math.random() < 0.6 ? 'phone' : 'other';
-            p.until = this.GT + (4 + Math.random() * 5);
+            p.mode = this.random('parents') < 0.6 ? 'phone' : 'other';
+            p.until = this.GT + (4 + this.random('parents') * 5);
           }
-        } else if (active && other.mode !== 'player' && Math.random() < 0.6 + 0.1 * this.tier + (this.nightmare ? NIGHTMARE.glance : 0)) {
+        } else if (active && other.mode !== 'player' && this.random('parents') < 0.6 + 0.1 * this.tier + (this.nightmare ? NIGHTMARE.glance : 0)) {
           p.mode = 'player';
-          p.until = this.GT + (1.6 + Math.random() * 1.6) * (this.nightmare ? NIGHTMARE.watchHold : 1);
+          p.until = this.GT + (1.6 + this.random('parents') * 1.6) * (this.nightmare ? NIGHTMARE.watchHold : 1);
         } else {
           const modes = ['phone', 'phone', 'other', 'down'] as const;
-          p.mode = modes[Math.floor(Math.random() * modes.length)];
-          p.until = this.GT + (3 + Math.random() * 4) - this.tier * 0.6;
-          if (p.mode === 'down') p.downSide = Math.random() < 0.5 ? -1 : 1;
+          p.mode = modes[Math.floor(this.random('parents') * modes.length)];
+          p.until = this.GT + (3 + this.random('parents') * 4) - this.tier * 0.6;
+          if (p.mode === 'down') p.downSide = this.random('parents') < 0.5 ? -1 : 1;
         }
       }
 
@@ -3325,7 +3399,7 @@ export class GameEngine {
       if (this.bulbOut.length) this.bulbOut = [];
       return;
     }
-    if (Math.random() >= NIGHTMARE.bulbRate * dt) return;
+    if (this.random('cosmetic') >= NIGHTMARE.bulbRate * dt) return;
 
     const segs = this.carBuilder.lightSegs;
     const nearby = segs.map((l, i) => i).filter((i) =>
@@ -3333,7 +3407,7 @@ export class GameEngine {
     );
     if (!nearby.length) return;
     const [a, b] = NIGHTMARE.bulbOut;
-    this.bulbOut[nearby[Math.floor(Math.random() * nearby.length)]] = this.GT + a + Math.random() * (b - a);
+    this.bulbOut[nearby[Math.floor(this.random('cosmetic') * nearby.length)]] = this.GT + a + this.random('cosmetic') * (b - a);
   }
 
   // Kinematic helpers (delegated to rideProgression.ts)

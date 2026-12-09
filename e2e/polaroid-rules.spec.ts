@@ -12,8 +12,8 @@ test.describe('Polaroid follows the rules', () => {
   test('a shot of an anomaly gives no hint, no sanity change and no caption during the ride', async ({ page, game }) => {
     const r = await game(`ride(0); await sleep(300); ${LOOK_AWAY}
       G.active.push(${FAKE('G.GT')}); const san = G.san; const hint = G.hintText;
-      const realRandom = Math.random; Math.random = () => 0.99; // no glance
-      const photo = G.takePolaroidPhoto(); Math.random = realRandom;
+      const realRandom = G.random; G.random = () => 0.99; // no glance
+      const photo = G.takePolaroidPhoto(); G.random = realRandom;
       await sleep(200);
       return { sanDelta: G.san - san, hintChanged: G.hintText !== hint, developed: photo.developed, has: photo.hasAnomalyInFrustum,
         name: photo.anomalyName ?? null, desc: photo.description ?? null, framed: photo.framed.map((f) => f.id), sus: G.sus };`);
@@ -30,9 +30,9 @@ test.describe('Polaroid follows the rules', () => {
   test('a photo counts as a catch at the next stop, the same as a flag, and develops after the ride', async ({ page, game }) => {
     const r = await game(`ride(0); await sleep(300); ${LOOK_AWAY}
       // A shot taken before the anomaly appeared doesn't count; one after does.
-      const realRandom = Math.random; Math.random = () => 0.99;
+      const realRandom = G.random; G.random = () => 0.99;
       const early = G.takePolaroidPhoto(); G.active.push(${FAKE('G.GT + 0.5')}); advance(1); // past the anomaly and the shutter's eject
-      const late = G.takePolaroidPhoto(); Math.random = realRandom;
+      const late = G.takePolaroidPhoto(); G.random = realRandom;
       const correct0 = G.acc.correct; G.arrive();
       const rec = G.stopLog[G.stopLog.length - 1].anoms.find((a) => a.id === 'testanom');
       return { rec, correctDelta: G.acc.correct - correct0, earlyCaught: early.caught.length, lateCaught: late.caught, developedYet: late.developed };`);
@@ -65,8 +65,8 @@ test.describe('Polaroid follows the rules', () => {
     expect(watched.reason).toMatch(/flash photo while .* was watching/);
 
     const unwatched = await game(`advance(1); ${LOOK_AWAY} const sus0 = G.sus; // past the last print's eject
-      const realRandom = Math.random; Math.random = () => 0.1; // the flash catches an eye
-      G.takePolaroidPhoto(); Math.random = realRandom;
+      const realRandom = G.random; G.random = () => 0.1; // the flash catches an eye
+      G.takePolaroidPhoto(); G.random = realRandom;
       return { susDelta: G.sus - sus0, looking: G.carBuilder.parents.filter((p) => p.mode === 'player').length };`);
     expect(unwatched.susDelta).toBe(0);
     expect(unwatched.looking).toBe(1);
