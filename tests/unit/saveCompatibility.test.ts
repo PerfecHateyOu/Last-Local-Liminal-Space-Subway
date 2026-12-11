@@ -537,3 +537,25 @@ it('round-trips repaired ending counts without creating discoveries', () => {
     expect(exportSaveBundle(copy).data['gtrain-endings']).toEqual(expected);
   }
 });
+
+it('restores the exact metadata bytes after finalizing an import fails', () => {
+  resetSaveManagerStateForTests();
+  const store = new MemoryStorage();
+  const original = '{ "version": 1, "status": "migrating", "migratedAt": 42 }';
+  store.setItem(SAVE_META_KEY, original);
+  const writes: string[] = [];
+  store.setItem = (key, value) => {
+    if (key === SAVE_META_KEY) {
+      writes.push(value);
+      if (JSON.parse(value).status === 'ready') throw new Error('blocked');
+    }
+    store.data.set(key, value);
+  };
+  const result = importSaveBundle(JSON.stringify({ app: 'last-local', schemaVersion: 1,
+    exportedAt: 50, data: { 'gtrain-runs': [{ date: 49 }] } }), store, 51);
+  expect(result.ok).toBe(false);
+  expect(writes.map(raw => JSON.parse(raw).migratedAt)).toEqual([51, 51, 42]);
+  expect(store.getItem(SAVE_META_KEY)).toBe(original);
+  expect(store.getItem('gtrain-runs')).toBeNull();
+  expect(result.message).toContain('previous progress restored');
+});
