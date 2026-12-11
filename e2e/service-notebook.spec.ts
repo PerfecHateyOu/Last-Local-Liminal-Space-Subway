@@ -333,17 +333,25 @@ for (const routes of [['G', 'L'], ['L', 'G'], ['G', 'L', 'G']]) {
       for (const [i, route] of routes.entries()) {
         window.__RT.setRoute(route);
         G.Q = [];
-        if (i === 0) G.startSegment(0);
-        if (i === 0) G.takePolaroidPhoto();
-        else G.stopLog.push({ encounter: G.encounter, routeId: route, stop: 2, b: false, name: window.__RT.getStopName(2), fps: [], anoms: [] });
+        if (i === 0) {
+          G.startSegment(0);
+          G.takePolaroidPhoto();
+        } else {
+          if (i > 1) G.startSegment(0);
+          G.arrive();
+        }
       }
+      G.startSegment(1);
+      G.arrive();
       G.endGame();
     `);
     await page.getByRole('button', { name: /Service Notebook/i }).click();
     const list = page.getByTestId('notebook-stop-list');
-    await expect(list.locator(':scope > li')).toHaveCount(routes.length);
+    const expected = routes.map(route => 'notebook-stop-' + route + '-2');
+    expected.push('notebook-stop-' + routes.at(-1) + '-3');
+    await expect(list.locator(':scope > li')).toHaveCount(expected.length);
     expect(await list.locator(':scope > li').evaluateAll(items => items.map(el => el.getAttribute('data-testid'))))
-      .toEqual(routes.map(route => 'notebook-stop-' + route + '-2'));
+      .toEqual(expected);
     await expect(page.getByText('Mixed-line ride (' + routes.join(' → ') + ')', { exact: false })).toBeVisible();
   });
 }
