@@ -79,17 +79,26 @@ test('Settings preserves the original Psych Log after a real Chromium quota fail
   const original = await page.evaluate(() => {
     const log = JSON.stringify({ adswap: { seen: 20, caught: 2, first: 1 } });
     localStorage.setItem('gtrain-psychlog', log);
-    // Fill unrelated storage up to the browser's own quota, to one character.
-    let filler = '';
-    for (let chunk = 1 << 20; chunk >= 1; chunk >>= 1) {
-      while (true) {
-        const next = filler + 'x'.repeat(chunk);
-        try { localStorage.setItem('unrelated', next); }
-        catch (error) { if ((error as DOMException).name !== 'QuotaExceededError') throw error; break; }
-        filler = next;
+    // Fill most of the quota with fixed blocks, then size one small tail.
+    // This avoids serializing a five-megabyte value on every probe.
+    const block = 'x'.repeat(64 * 1024);
+    let blocks = 0;
+    try {
+      for (; blocks < 1024; blocks++) localStorage.setItem('filler-' + blocks, block);
+      throw new Error('Could not reach the Chromium storage limit');
+    } catch (error) {
+      if ((error as DOMException).name !== 'QuotaExceededError') throw error;
+    }
+    let length = 0;
+    for (let step = block.length; step >= 1; step >>= 1) {
+      try {
+        localStorage.setItem('unrelated', 'x'.repeat(length + step));
+        length += step;
+      } catch (error) {
+        if ((error as DOMException).name !== 'QuotaExceededError') throw error;
       }
     }
-    return { log, length: filler.length };
+    return { log, length };
   });
   const data = { 'gtrain-psychlog': {}, 'gtrain-runs': [{ date: 1 }], 'gtrain-tapes': { conductor: { first: 1, count: 1 } } };
   await page.locator('input[type=file][accept*="json"]').setInputFiles({
