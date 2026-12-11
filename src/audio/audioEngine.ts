@@ -33,6 +33,7 @@ export class AudioEngine {
   private paVoice: PaVoice | null = null;
   private lastLocalAnnouncement: LastLocalAnnouncementLoop | null = null;
   private ducked: boolean = false;
+  private rideActive = false;
   private bedGain: GainNode | null = null;
   private rumbleGain: GainNode | null = null;
   private lpFilter: BiquadFilterNode | null = null;
@@ -67,7 +68,12 @@ export class AudioEngine {
   }
 
   public init(startMuted: boolean = false) {
-    if (this.ac) return;
+    this.rideActive = true;
+    if (this.ac) {
+      this.setMute(startMuted);
+      this.setBedLevel(1);
+      return;
+    }
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       this.ac = new AudioCtx();
@@ -223,6 +229,11 @@ export class AudioEngine {
    * AudioContext ready for immediate remounts.
    */
   public silenceRide() {
+    this.rideActive = false;
+    if (this.ac && this.bedGain) {
+      this.bedGain.gain.cancelScheduledValues(this.ac.currentTime);
+      this.bedGain.gain.setValueAtTime(0, this.ac.currentTime);
+    }
     this.stopTape();
     this.stopPaVoice();
     this.stopLastLocalAnnouncement(0);
@@ -436,7 +447,7 @@ export class AudioEngine {
   }
 
   public setBedLevel(level: number, rampTime: number = 0.3) {
-    if (this.ac && this.bedGain) {
+    if (this.rideActive && this.ac && this.bedGain) {
       this.bedGain.gain.setTargetAtTime(level, this.ac.currentTime, rampTime);
     }
   }

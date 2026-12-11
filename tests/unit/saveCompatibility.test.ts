@@ -505,3 +505,35 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(map.has('gtrain-tapes')).toBe(false);
   });
 });
+
+it('reports incomplete recovery if storage blocks restoration', () => {
+  resetSaveManagerStateForTests();
+  const store = new MemoryStorage();
+  const old = '[{"date":123}]';
+  store.data.set('gtrain-runs', old);
+  store.setItem = (k, v) => {
+    if (k === SAVE_META_KEY || v === old) throw new Error('blocked');
+    store.data.set(k, v);
+  };
+  const result = importSaveBundle(JSON.stringify({ app: 'last-local', schemaVersion: 1, exportedAt: 1,
+    data: { 'gtrain-runs': [{ date: 3 }] } }), store);
+  expect(result.ok).toBe(false);
+  expect(result.message).toContain('could not be fully verified');
+  expect(result.message).toContain('gtrain-runs');
+});
+
+it('round-trips repaired ending counts without creating discoveries', () => {
+  for (const count of [0.5, 0, -1, null, '2', 3.5, 4]) {
+    resetSaveManagerStateForTests();
+    const store = new MemoryStorage();
+    store.setItem('gtrain-endings', JSON.stringify({ secret_mask: { count, first: 12 } }));
+    ensureSaveCompatibility(store, 20);
+    const bundle = exportSaveBundle(store, 21);
+    const expected = typeof count === 'number' && count >= 1
+      ? { secret_mask: { id: 'secret_mask', discoveredAt: 12, count: Math.floor(count) } } : {};
+    expect(bundle.data['gtrain-endings']).toEqual(expected);
+    const copy = new MemoryStorage();
+    expect(importSaveBundle(JSON.stringify(bundle), copy).ok).toBe(true);
+    expect(exportSaveBundle(copy).data['gtrain-endings']).toEqual(expected);
+  }
+});

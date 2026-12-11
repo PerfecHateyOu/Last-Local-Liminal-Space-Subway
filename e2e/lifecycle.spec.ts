@@ -141,3 +141,33 @@ test.describe('Wave 1 Milestone A2 — Engine, Scene, Restart, Route & Context R
     expect(recovery.phase).toBe('ride');
   });
 });
+
+test('ride output falls silent on unmount and returns on reboarding the same audio graph', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /Board the Train/i }).click();
+  const sample = () => page.evaluate(async () => {
+    const w = window as any;
+    await new Promise(resolve => setTimeout(resolve, 750));
+    const samples = new Float32Array(w.meter.fftSize);
+    w.meter.getFloatTimeDomainData(samples);
+    return Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+  });
+  const count = await page.evaluate(() => {
+    const w = window as any;
+    w.originalAudio = w.__A.ac;
+    w.meter = w.originalAudio.createAnalyser();
+    w.__A.outGain.connect(w.meter);
+    return w.__A.persistentSources.length;
+  });
+  expect(await sample()).toBeGreaterThan(0.0001);
+  await page.evaluate(() => (window as any).__mountGame(false));
+  await page.waitForFunction(() => !(window as any).__G);
+  expect(await sample()).toBeLessThan(0.00001);
+  await page.evaluate(() => (window as any).__mountGame(true));
+  await page.getByRole('button', { name: /Board the Train/i }).click();
+  expect(await sample()).toBeGreaterThan(0.0001);
+  expect(await page.evaluate(() => {
+    const w = window as any;
+    return [w.__A.ac === w.originalAudio, w.__A.persistentSources.length];
+  })).toEqual([true, count]);
+});

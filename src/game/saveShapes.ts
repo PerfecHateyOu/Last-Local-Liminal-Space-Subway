@@ -66,13 +66,13 @@ export function normalizeEndings(primary: unknown, legacy: unknown, now: number)
   for (const id of RIDE_REPORT_ENDING_IDS) {
     const main = isRecord(primary) && Object.prototype.hasOwnProperty.call(primary, id) ? primary[id] : undefined;
     const old = isRecord(legacy) && Object.prototype.hasOwnProperty.call(legacy, id) ? legacy[id] : undefined;
-    const entry = isRecord(main) ? main : isRecord(old) ? old : undefined;
-    if (!entry) continue;
+    // A completed discovery requires at least one whole count. Drop invalid
+    // counts, retaining a valid legacy entry when its primary copy is damaged.
+    const entry = [main, old].find((v) => isRecord(v) && isFiniteNum(v.count) && v.count >= 1);
+    if (!isRecord(entry) || !isFiniteNum(entry.count)) continue;
     const oldDate = isRecord(old) ? (old.discoveredAt ?? old.first) : undefined;
     const discoveredAt = entry.discoveredAt ?? entry.first;
-    const rawCount = entry.count;
-    const normalizedCount =
-      isFiniteNum(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 1;
+    const normalizedCount = Math.floor(entry.count);
     result[id] = {
       id,
       discoveredAt: isTimestamp(discoveredAt) ? discoveredAt : isTimestamp(oldDate) ? oldDate : now,

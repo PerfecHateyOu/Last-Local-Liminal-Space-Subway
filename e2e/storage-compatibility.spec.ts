@@ -72,3 +72,33 @@ test('old-format saves load: legacy endings key, settings and tutorial flag', as
   const legacy = await page.evaluate(() => (window as any).__END.ENDINGS && localStorage.getItem('courtSq_endingsArchive'));
   expect(legacy).not.toBeNull(); // only migrated when a new ending is recorded
 });
+
+test('Settings preserves the original Psych Log after a real Chromium quota failure', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const original = await page.evaluate(() => {
+    const log = JSON.stringify({ adswap: { seen: 20, caught: 2, first: 1 } });
+    localStorage.setItem('gtrain-psychlog', log);
+    // Fill unrelated storage up to the browser's own quota, to one character.
+    let filler = '';
+    for (let chunk = 1 << 20; chunk >= 1; chunk >>= 1) {
+      while (true) {
+        const next = filler + 'x'.repeat(chunk);
+        try { localStorage.setItem('unrelated', next); }
+        catch (error) { if ((error as DOMException).name !== 'QuotaExceededError') throw error; break; }
+        filler = next;
+      }
+    }
+    return { log, length: filler.length };
+  });
+  const data = { 'gtrain-psychlog': {}, 'gtrain-runs': [{ date: 1 }], 'gtrain-tapes': { conductor: { first: 1, count: 1 } } };
+  await page.locator('input[type=file][accept*="json"]').setInputFiles({
+    name: 'backup.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ app: 'last-local', schemaVersion: 1, exportedAt: 1, data })),
+  });
+  await expect(page.getByText(/storage is full.*previous progress restored/i)).toBeVisible();
+  expect(await page.evaluate(() => ({
+    log: localStorage.getItem('gtrain-psychlog'), length: localStorage.getItem('unrelated')?.length,
+    runs: localStorage.getItem('gtrain-runs'), tapes: localStorage.getItem('gtrain-tapes'),
+  }))).toEqual({ ...original, runs: null, tapes: null });
+});

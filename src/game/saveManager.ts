@@ -168,23 +168,13 @@ export function ensureSaveCompatibility(
     const primary = safeReadJson<unknown>('gtrain-endings', null, storage);
     const legacy = safeReadJson<unknown>('courtSq_endingsArchive', null, storage);
     const endings = normalizeEndings(primary, legacy, now);
-    if (Object.keys(endings).length) {
-      const stored =
-        primary && typeof primary === 'object' && !Array.isArray(primary)
-          ? (primary as Record<string, unknown>)
-          : {};
-      const next: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(stored)) {
-        if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
-          next[k] = v;
-        }
-      }
-      Object.assign(next, endings);
-      const merged = JSON.stringify(next);
-      if (JSON.stringify(primary) !== merged) {
-        storage.setItem('gtrain-endings', merged);
-      }
+    if (primary !== null || Object.keys(endings).length) {
+      const historical = Object.entries(primary ?? {}).filter(([key, entry]) =>
+        !Object.hasOwn(endings, key) && isValidSavePayload('gtrain-endings', { [key]: entry }));
+      const merged = JSON.stringify({ ...Object.fromEntries(historical), ...endings });
+      if (JSON.stringify(primary) !== merged) storage.setItem('gtrain-endings', merged);
     }
+
   };
 
   // Already migrated cleanly: idempotent fast path (also repairs legacy `{ first, count }` shapes
@@ -304,7 +294,10 @@ export function exportSaveBundle(
       try {
         const raw = storage.getItem(key);
         if (raw === null || raw === '') continue;
-        data[key] = JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        data[key] = key === 'courtSq_endingsArchive' && !isValidSavePayload(key, parsed)
+          ? normalizeEndings(null, parsed, now)
+          : parsed;
       } catch {
         /* skip corrupt key */
       }
@@ -319,7 +312,7 @@ export function exportSaveBundle(
 }
 
 /**
- * Validates and imports a Last Local JSON backup bundle transactionally.
+ * Validates and imports a Last Local JSON backup bundle with verified rollback on failure.
  * - Rejects malformed JSON, non-Last-Local payloads, or future schema versions before any write.
  * - Refuses writes in read-only future-version safe mode.
  * - Rolls back every modified key to its pre-import snapshot if QuotaExceededError occurs mid-write.
@@ -470,16 +463,45 @@ export function importSaveBundle(
     };
   }
 
-  const rollback = () => {
-    for (const [k, prev] of snapshot.entries()) {
+  const recover = (full: boolean): SaveImportResult => {
+    // Release quota first. Keep unchanged values and smaller replacements in place.
+    const failures = new Set<string>();
+    for (const [key, original] of snapshot) {
       try {
-        if (storage.getItem(k) === prev) continue;
-        if (prev === null) storage.removeItem(k);
-        else storage.setItem(k, prev);
+        const current = storage.getItem(key);
+        if (current !== null && (original === null || current.length > original.length)) {
+          storage.removeItem(key);
+        }
       } catch {
-        /* best effort rollback */
+        failures.add(key);
       }
     }
+    for (const [key, original] of snapshot) {
+      try {
+        if (storage.getItem(key) === original) continue;
+        if (original === null) storage.removeItem(key);
+        else storage.setItem(key, original);
+      } catch {
+        failures.add(key);
+      }
+    }
+    for (const [key, original] of snapshot) {
+      try {
+        if (storage.getItem(key) === original) failures.delete(key);
+        else failures.add(key);
+      } catch {
+        failures.add(key);
+      }
+    }
+    const reason = full ? 'Storage is full.' : 'Browser storage blocked the import.';
+    return {
+      ok: false,
+      restoredKeys: 0,
+      error: full ? 'quota' : 'blocked',
+      message: failures.size
+        ? `${reason} Previous progress could not be fully verified. Keep your backup. Check these records: ${[...failures].join(', ')}.`
+        : `${reason} Import cancelled and previous progress restored.`,
+    };
   };
 
   try {
@@ -489,16 +511,7 @@ export function importSaveBundle(
     // Re-run compatibility marker so migrated metadata stays consistent
     const compat = ensureSaveCompatibility(storage, now);
     if (compat.status === 'quota_error' || compat.status === 'storage_unavailable') {
-      const full = compat.status === 'quota_error';
-      rollback();
-      return {
-        ok: false,
-        restoredKeys: 0,
-        error: full ? 'quota' : 'blocked',
-        message: full
-          ? 'Storage is full. Import cancelled and previous progress restored.'
-          : 'Browser storage blocked the import. Previous progress was restored.',
-      };
+      return recover(compat.status === 'quota_error');
     }
     return {
       ok: true,
@@ -510,14 +523,6 @@ export function importSaveBundle(
           : `Imported ${incomingEntries.length} saved ${incomingEntries.length === 1 ? 'record' : 'records'}.`,
     };
   } catch (err) {
-    rollback();
-    return {
-      ok: false,
-      restoredKeys: 0,
-      error: isQuotaError(err) ? 'quota' : 'blocked',
-      message: isQuotaError(err)
-        ? 'Storage is full. Import cancelled and previous progress restored.'
-        : 'Browser storage blocked the import. Previous progress was restored.',
-    };
+    return recover(isQuotaError(err));
   }
 }
