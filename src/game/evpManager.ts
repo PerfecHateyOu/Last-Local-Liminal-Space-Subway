@@ -158,6 +158,9 @@ export interface EvpTape {
   signalId: string;
   title: string;
   stop: string;
+  routeId?: 'G' | 'L' | '7';
+  encounter?: number;
+  stationName?: string;
   freq: string;
   transcript: string;
   gt: number;
@@ -315,7 +318,7 @@ export class EvpManager {
    * Per frame. `stop` is the destination of the segment being ridden (null when not riding).
    * Returns a tape when one is saved this frame.
    */
-  public update(dt: number, stop: number | null, gt: number, stopLabel: string): EvpTape | null {
+  public update(dt: number, stop: number | null, gt: number, stopLabel: string, encounter?: number): EvpTape | null {
     if (!this.raised) {
       this.meter = 0;
       this.locked = null;
@@ -348,10 +351,14 @@ export class EvpManager {
       this.recordT += dt;
       if (this.recordT >= EVP_RECORD_HOLD) {
         this.recordT = 0;
+        const stationName = stop !== null ? routeManager.getStopName(stop) : undefined;
         const tape: EvpTape = {
           signalId: sig.id,
           title: titleOf(sig),
           stop: stopLabel,
+          encounter,
+          routeId: routeManager.routeId,
+          ...(stationName ? { stationName } : {}),
           freq: `${this.khz.toFixed(1)} kHz`,
           transcript: transcriptOf(sig),
           gt,

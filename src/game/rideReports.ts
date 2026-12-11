@@ -66,8 +66,42 @@ export interface RideAnomalyItem {
   id: string;
   title: string;
   stop: string;
+  routeId?: 'G' | 'L' | '7';
+  encounter?: number;
+  stationName?: string;
   desc: string;
   via?: 'flag' | 'photo' | 'both';
+}
+
+export interface RideReportPrintEntry {
+  id: string;
+  routeId: 'G' | 'L' | '7';
+  stop: string;
+  encounter?: number;
+  stationName?: string;
+  carIndex: number;
+  anomalyName?: string;
+  description?: string;
+  caught: string[];
+  hasAnomalyInFrustum: boolean;
+}
+
+export interface RideReportTapeEntry {
+  signalId: string;
+  title: string;
+  routeId: 'G' | 'L' | '7';
+  stop: string;
+  encounter?: number;
+  stationName?: string;
+  freq: string;
+  transcript: string;
+  gt: number;
+}
+
+export interface RideReportNotebook {
+  routes?: Array<'G' | 'L' | '7'>;
+  prints: RideReportPrintEntry[];
+  tapes: RideReportTapeEntry[];
 }
 
 export interface RideReport {
@@ -125,13 +159,19 @@ export interface RideReport {
     title: string;
     carLabel: 'Car A' | 'Car B' | 'Car C';
     stop: string;
+    routeId?: 'G' | 'L' | '7';
+    encounter?: number;
+    stationName?: string;
     t: number;
   }>;
   stops: StopLogRecord[];
   timeline: RideTimelineEvent[];
+  /** Optional ride-owned stop-grouped Polaroid & EVP metadata (backward compatible with v1 reports). */
+  notebook?: RideReportNotebook;
 }
 
 export interface RideReportBuildInput {
+  id?: string;
   completedAt?: number;
   routeId: 'G' | 'L' | '7';
   routeName: string;
@@ -165,6 +205,7 @@ export interface RideReportBuildInput {
   echoes: RideEchoDiscovery[];
   decisions: RideDecisionRecord[];
   events: RideTimelineEvent[];
+  notebook?: RideReportNotebook;
 }
 
 /**
@@ -279,6 +320,9 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
         id: a.id,
         title,
         stop: stopLabel,
+        encounter: s.encounter,
+        routeId: s.routeId ?? input.routeId,
+        ...(s.name ? { stationName: s.name } : {}),
         desc: a.desc,
         via: a.via,
       };
@@ -299,7 +343,7 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
 
   return {
     version: RIDE_REPORT_SCHEMA_VERSION,
-    id: `ride_${completedAt}_${Math.round(durationSec * 10)}`,
+    id: input.id && input.id.length > 0 ? input.id : `ride_${completedAt}_${Math.round(durationSec * 10)}`,
     completedAt,
     routeId: input.routeId,
     routeName: input.routeName,
@@ -357,10 +401,25 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
       title: e.title,
       carLabel: e.carLabel,
       stop: e.stop,
+      encounter: e.encounter,
+      ...(e.routeId ? { routeId: e.routeId } : {}),
+      ...(e.stationName ? { stationName: e.stationName } : {}),
       t: safeNonNeg(Number(safeFinite(e.t, 0).toFixed(2)), 0),
     })),
     stops: stopsCopy,
     timeline,
+    ...(input.notebook
+      ? {
+          notebook: {
+            ...(input.notebook.routes ? { routes: [...input.notebook.routes] } : {}),
+            prints: input.notebook.prints.map((p) => ({
+              ...p,
+              caught: [...p.caught],
+            })),
+            tapes: input.notebook.tapes.map((t) => ({ ...t })),
+          },
+        }
+      : {}),
   };
 }
 

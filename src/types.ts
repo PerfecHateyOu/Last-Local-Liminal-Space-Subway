@@ -89,6 +89,9 @@ export interface StopLogRecord {
   stop: number;
   b: boolean;
   name: string;
+  /** Transit line active when this stop was recorded (preserves mixed-route rides). */
+  encounter?: number;
+  routeId?: 'G' | 'L' | '7';
   type?: 'real' | 'haven' | 'false' | string;
   tick?: 'doors' | 'flicker' | null;
   mislead?: boolean;
@@ -188,6 +191,8 @@ export interface RunHistoryRecord {
 
 export interface PolaroidPhoto {
   id: string;
+  /** Owning Story Mode ride report ID (prevents cross-ride print bleed in Service Notebook). */
+  rideId?: string;
   timestamp: number;
   dataUrl: string;
   carIndex: number;
@@ -196,6 +201,7 @@ export interface PolaroidPhoto {
   segIdx: number;
   stop: string;
   /** Optional station name recorded when the print was captured (backward compatible with legacy prints). */
+  encounter?: number;
   stationName?: string;
   /** Distinguishes Story Mode evidence prints from Free Play session prints (legacy prints default to 'story'). */
   source?: 'story' | 'freeplay';

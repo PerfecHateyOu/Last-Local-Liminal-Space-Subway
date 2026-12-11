@@ -16,6 +16,7 @@ import { practice } from '../game/practice';
 import { resolveEnding, endingSummary, endingText, loadEndingsArchive, ENDINGS, ENDING_IDS } from '../game/endings';
 import { routeText } from '../game/routeText';
 import { CaseFilesModal } from './CaseFilesModal';
+import { ServiceNotebook } from './ServiceNotebook';
 import { RideReportDetails } from './RideReportDetails';
 import { formatDuration, isValidRideReport } from '../game/rideReports';
 import { StatusChip } from '../ui/StatusChip';
@@ -31,6 +32,7 @@ interface ReportScreenProps {
 
 export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlayAgain, onTitle }) => {
   const [showCaseFiles, setShowCaseFiles] = React.useState(false);
+  const [showNotebook, setShowNotebook] = React.useState(false);
   const G = engine;
   const b = G.getBand(13);
   const secret = G.peak === 0;
@@ -234,9 +236,19 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
           {/* Dedicated Post-Ride Summary, Progression, Decisions, Echoes & Expandable Timeline */}
           {validRideReport && (
             <section aria-labelledby="journey-summary-h" className="mt-5 border-t-2 border-paper-ink pt-3">
-              <h3 id="journey-summary-h" className="mb-2.5 font-black text-xs sm:text-sm uppercase tracking-wide">
-                Journey Summary &amp; Chronological Record
-              </h3>
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <h3 id="journey-summary-h" className="font-black text-xs sm:text-sm uppercase tracking-wide">
+                  Journey Summary &amp; Chronological Record
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShowNotebook(true)}
+                  className="tap min-h-[45px] min-w-[44px] px-3 py-2 rounded bg-paper-ink hover:bg-[#2e312b] text-cream text-xs font-bold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper-ink"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-g-line shrink-0" aria-hidden="true" />
+                  Service Notebook
+                </button>
+              </div>
               <RideReportDetails report={validRideReport} />
             </section>
           )}
@@ -640,6 +652,18 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
         {/* Case Files Dossier Modal */}
         {showCaseFiles && (
           <CaseFilesModal engine={engine} onClose={() => setShowCaseFiles(false)} />
+        )}
+
+        {/* Stop-grouped Service Notebook Overlay */}
+        {showNotebook && validRideReport && (
+          <ServiceNotebook
+            report={validRideReport}
+            prints={polaroidManager.photos}
+            liveTapes={evp.tapes}
+            isActiveRide
+            engine={engine}
+            onClose={() => setShowNotebook(false)}
+          />
         )}
       </div>
     </div>

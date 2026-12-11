@@ -173,7 +173,7 @@ export class PolaroidManager {
     gameTime: number,
     segIdx: number = -1,
     stop: string = '',
-    opts?: { unlimitedFilm?: boolean; stationName?: string; source?: 'story' | 'freeplay' }
+    opts?: { encounter?: number; unlimitedFilm?: boolean; stationName?: string; source?: 'story' | 'freeplay'; rideId?: string }
   ): PolaroidPhoto | null {
     const unlimited = !!opts?.unlimitedFilm;
     if (!unlimited && this.remainingFilm <= 0) {
@@ -258,6 +258,7 @@ export class PolaroidManager {
 
     const photo: PolaroidPhoto = {
       id: `polaroid_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      ...(opts?.rideId ? { rideId: opts.rideId } : {}),
       timestamp: gameTime,
       dataUrl,
       carIndex,
@@ -265,6 +266,7 @@ export class PolaroidManager {
       segIdx,
       stop,
       stationName: opts?.stationName,
+      encounter: opts?.encounter,
       source: opts?.source ?? (unlimited ? 'freeplay' : 'story'),
       developed: false,
       framed,

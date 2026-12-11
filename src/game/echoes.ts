@@ -56,6 +56,9 @@ export interface RideEchoDiscovery {
   carLabel: 'Car A' | 'Car B' | 'Car C';
   where: string;
   stop: string;
+  routeId?: 'G' | 'L' | '7';
+  encounter?: number;
+  stationName?: string;
   t: number;
   isNew: boolean;
 }
@@ -362,7 +365,7 @@ export class RideEchoTracker {
 
   public record(
     def: EchoDef,
-    info: { stop: string; t: number; isNew: boolean }
+    info: { stop: string; t: number; isNew: boolean; encounter?: number; routeId?: 'G' | 'L' | '7'; stationName?: string }
   ): { added: boolean; entry: RideEchoDiscovery } {
     const existing = this.discovered.get(def.id);
     if (existing) {
@@ -376,6 +379,9 @@ export class RideEchoTracker {
       carLabel: def.carLabel,
       where: def.where,
       stop: info.stop,
+      encounter: info.encounter,
+      ...(info.routeId ? { routeId: info.routeId } : {}),
+      ...(info.stationName ? { stationName: info.stationName } : {}),
       t: info.t,
       isNew: info.isNew,
     };

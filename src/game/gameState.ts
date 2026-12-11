@@ -65,6 +65,14 @@ import {
   type EchoDef,
 } from './echoes';
 import { buildRideReport, RideEventCollector, saveRideReport, type RideReport } from './rideReports';
+import { buildNotebookPrintEntries, buildNotebookTapeEntries } from './serviceNotebook';
+import {
+  DEFAULT_STANDING_EYE_Y,
+  requiredGangwayDoor,
+  validateObservationPosition,
+  type ObservationPin,
+  type ObservationSeatInfo,
+} from './observationDeck';
 import { unlockAchievement } from './achievements';
 import { setMaterialColor } from '../graphics/modelLoader';
 import { pushOutOfCircles, PERSON_KEEP_OUT, type KeepOutCircle } from './personKeepOut';
@@ -184,6 +192,9 @@ export class GameEngine {
   public readonly life = carLife;
   /** Deterministic ride seed partitioned into independent subsystem PRNG streams. */
   public rideSeed: number = 0x4c415354;
+  public encounter = 0;
+  private rideRoutes: Array<'G' | 'L' | '7'> = [];
+  public rideId: string = '';
   private readonly randomStreams = new Map<RideRandomDomain, SeededRng>();
 
   public random(domain: RideRandomDomain): number {
@@ -520,7 +531,13 @@ export class GameEngine {
     routeManager.onRouteChanged = this.handleRouteChanged;
   }
 
-  private readonly handleRouteChanged = () => this.renameStations();
+  private readonly handleRouteChanged = () => {
+    if (!this.freePlay && this.seg && this.phase !== 'menu' && this.phase !== 'end') {
+      this.encounter++;
+      this.rideRoutes.push(routeManager.routeId);
+    }
+    this.renameStations();
+  };
   private disposed = false;
 
   /** Explicit idempotent teardown releasing route hooks, timers, audio transients, and scene resources. */
@@ -748,6 +765,9 @@ export class GameEngine {
 
   public newGame(seed?: number) {
     this.rideSeed = typeof seed === 'number' ? seed >>> 0 : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 0x4c415354;
+    this.encounter = 0;
+    this.rideRoutes = [];
+    this.rideId = `ride_${Date.now()}_${(this.rideSeed >>> 0).toString(36)}`;
     this.randomStreams.clear();
     this.earlyArrivalCue.reset();
     this.ambientHorror.reset(this.ambientCallbacks, this.rideSeed);
@@ -1197,6 +1217,10 @@ export class GameEngine {
       this.odo += this.segDist(prev);
     }
 
+    if (!this.freePlay) {
+      this.encounter++;
+      if (this.rideRoutes.length === 0) this.rideRoutes.push(routeManager.routeId);
+    }
     this.segIdx = idx;
     const { stop, crowd, final, cruise } = SEGS[idx];
     this.seg = this.freePlay ? { stop, crowd, final, cruise, anoms: 0 } : cloneRuntimeSegment(SEGS[idx]);
@@ -1490,9 +1514,11 @@ export class GameEngine {
   private scoreSegment(): StopLogRecord {
     const seg = this.seg!;
     const rec: StopLogRecord = {
+      encounter: this.encounter,
       stop: seg.stop,
       b: !!seg.b,
       name: routeManager.getStopName(seg.stop),
+      routeId: routeManager.routeId,
       anoms: [],
       fps: [],
       doors: null,
@@ -2216,7 +2242,9 @@ export class GameEngine {
       tone: this.resolvedEnding.id === 'eternal_commute' || this.resolvedEnding.id === 'exposed' || this.resolvedEnding.id === 'collapse' ? 'bad' : 'good',
     });
     const storyRidePhotos = polaroidManager.photos.filter((p) => p.source !== 'freeplay');
+    const reportId = this.rideId || `ride_${completedAt}_${Math.round(this.GT * 10)}`;
     const report = buildRideReport({
+      id: reportId,
       completedAt,
       routeId: routeManager.routeId,
       routeName: routeManager.activeRoute.name,
@@ -2250,6 +2278,11 @@ export class GameEngine {
       echoes: this.rideEchoes.list(),
       decisions: this.rideCollector.decisions,
       events: this.rideCollector.events,
+      notebook: {
+        routes: [...this.rideRoutes],
+        prints: buildNotebookPrintEntries(storyRidePhotos, reportId),
+        tapes: buildNotebookTapeEntries(evp.tapes, routeManager.routeId),
+      },
     });
     this.lastRideReport = report;
     saveRideReport(report);
@@ -2972,7 +3005,7 @@ export class GameEngine {
       this.addSus(SUS.visible, `Played a tape out loud while ${watcher.label} was watching`, watcher);
       this.tapePlaying.charged = true;
     }
-    const tape = evp.update(dt, this.phase === 'ride' && seg ? seg.stop : null, this.GT, seg ? `${seg.stop}${seg.b ? 'b' : ''}` : '');
+    const tape = evp.update(dt, this.phase === 'ride' && seg ? seg.stop : null, this.GT, seg ? `${seg.stop}${seg.b ? 'b' : ''}` : '', this.encounter);
     const nowEvpLocked = evp.raised && !!evp.locked;
     if (nowEvpLocked && !this.evpWasLocked) {
       this.emitVisualCue('[Radio carrier signal locked]', 2.0, 'essential');
@@ -3547,7 +3580,14 @@ export class GameEngine {
             forceOffRecord: this.freePlay,
           });
 
-    const rideEntry = this.rideEchoes.record(def, { stop: stopLabel, t: this.GT, isNew: res.isNew });
+    const rideEntry = this.rideEchoes.record(def, {
+      stop: stopLabel,
+      t: this.GT,
+      isNew: res.isNew,
+      routeId: routeManager.routeId,
+      stationName: stopName,
+      encounter: this.encounter,
+    });
     if (rideEntry.added && !this.freePlay) {
       this.rideCollector.addEvent({
         kind: 'echo',
@@ -3758,5 +3798,179 @@ export class GameEngine {
     );
     this.notifyUI();
     return this.freePlayCtrl.ambientHorrorEnabled;
+  }
+
+  /**
+   * Free Play Observation Deck: pin the complete current viewpoint & sandbox state in memory
+   * (strictly off-record; never writes to Story archives).
+   */
+  public pinObservationScene(): ObservationPin | null {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') return null;
+    const stop = this.seg?.stop ?? 2;
+    const carIndex: 0 | 1 | 2 =
+      this.currentCarIndex === 0 || this.currentCarIndex === 2 ? this.currentCarIndex : 1;
+    const pin: ObservationPin = {
+      route: routeManager.routeId,
+      stop,
+      segIdx: this.segIdx,
+      name: routeManager.getStopName(stop),
+      position: { x: this.eyePos.x, y: this.eyePos.y, z: this.eyePos.z },
+      seated: this.standingEyeHeight !== null,
+      standingEyeHeight:
+        this.standingEyeHeight !== null
+          ? this.standingEyeHeight
+          : Number.isFinite(this.eyePos.y)
+            ? this.eyePos.y
+            : DEFAULT_STANDING_EYE_Y,
+      yaw: this.yaw,
+      pitch: this.pitch,
+      carIndex,
+      lighting: this.freePlayCtrl.lighting,
+      weather: this.freePlayCtrl.weather,
+      crowd: this.freePlayCtrl.crowd,
+      cruiseHold: this.freePlayCtrl.cruiseHold,
+      trestleOverride: this.freePlayCtrl.trestleOverride,
+      audioMix: this.freePlayCtrl.audioMix,
+      photoGuide: this.freePlayCtrl.photoGuide,
+      ambientHorrorEnabled: this.freePlayCtrl.ambientHorrorEnabled,
+    };
+    this.freePlayCtrl.observationPin = pin;
+    this.freePlayCtrl.lastRecallNotice = '';
+    this.setHint(`Pinned ${pin.route} Line — ${pin.name}.`, 2.2);
+    this.notifyUI();
+    return pin;
+  }
+
+  /**
+   * Free Play Observation Deck: restore the pinned route, stop, sandbox controls, gangway door,
+   * camera orientation, and validated player position (with safe fallback & notice if obstructed
+   * or a pinned seat is occupied). Strictly off-record.
+   */
+  public recallObservationScene(): { ok: boolean; adjusted: boolean; notice: string } {
+    if (!this.freePlay || this.phase === 'menu' || this.phase === 'end') {
+      return { ok: false, adjusted: false, notice: 'Observation Deck recall is available in Free Play only.' };
+    }
+    const pin = this.freePlayCtrl.observationPin;
+    if (!pin) {
+      return { ok: false, adjusted: false, notice: 'No scene pinned.' };
+    }
+
+    // 1. Restore transit route & destination stop first (startSegment resets crowd & audio mix)
+    if (routeManager.routeId !== pin.route) {
+      routeManager.setRoute(pin.route);
+    }
+    this.freePlayJumpToStop(pin.stop);
+
+    // 2. Re-apply every Free Play sandbox control cleanly
+    if (this.freePlayCtrl.trestleOverride !== pin.trestleOverride) {
+      this.toggleFreePlayTrestle();
+    }
+    this.setFreePlayLighting(pin.lighting);
+    this.setFreePlayWeather(pin.weather);
+    this.setFreePlayCrowd(pin.crowd);
+    this.setFreePlayAudioMix(pin.audioMix);
+    this.setFreePlayPhotoGuide(pin.photoGuide);
+    if (this.freePlayCtrl.ambientHorrorEnabled !== pin.ambientHorrorEnabled) {
+      this.toggleFreePlayAmbientHorror();
+    }
+    if (pin.cruiseHold && !this.freePlayCtrl.cruiseHold) {
+      this.toggleFreePlayCruiseHold();
+    }
+
+    // 3. Pre-open required gangway door BEFORE inspecting standing keep-out circles / seat occupancy
+    //    so Car A / Car C groups are visible and world matrices are current.
+    const cb = this.carBuilder;
+    const carEnd = SubwayCarBuilder.CAR_B_END;
+    const walkLimit = 28 + SubwayCarBuilder.ADJACENT_SHIFT;
+    const openDoorImmediate = (door: 'front' | 'rear' | null) => {
+      if (door === 'front') {
+        cb.gangwayDoors.frontTarget = 1.35;
+        cb.gangwayDoors.frontAngle = 1.35;
+      } else if (door === 'rear') {
+        cb.gangwayDoors.rearTarget = -1.35;
+        cb.gangwayDoors.rearAngle = -1.35;
+      }
+    };
+    const targetCar: 0 | 1 | 2 = Number.isFinite(pin.position.x)
+      ? pin.position.x < -(carEnd + 0.75)
+        ? 0
+        : pin.position.x > carEnd + 0.75
+          ? 2
+          : 1
+      : pin.carIndex === 0 || pin.carIndex === 2
+        ? pin.carIndex
+        : 1;
+    openDoorImmediate(requiredGangwayDoor(pin.position.x, carEnd) ?? (targetCar === 0 ? 'front' : targetCar === 2 ? 'rear' : null));
+    cb.updateDoors(0);
+    cb.updateCarCulling(Number.isFinite(pin.position.x) ? pin.position.x : 0);
+    this.scene.updateMatrixWorld(true);
+
+    // 4. Validate saved coordinates against walkable bounds, standing passengers, and bench seat occupancy
+    const keepOutCircles = this.standingKeepOut();
+    const allPassengers = cb.getAllPassengers();
+    const isObjectShown = (obj: THREE.Object3D): boolean => {
+      for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
+        if (!o.visible) return false;
+      }
+      return true;
+    };
+    const seatsInCar: ObservationSeatInfo[] = (cb.seats[targetCar] ?? []).map((seat) => {
+      const occupied = allPassengers.some((p) => {
+        if (p.standing || cb.parents.includes(p) || p === cb.extraPerson) return false;
+        if (!isObjectShown(p.g)) return false;
+        const pos = p.g.getWorldPosition(this.tmpVec1);
+        return Math.abs(pos.x - seat.center.x) < seat.halfWidth && Math.sign(pos.z) === Math.sign(seat.center.z);
+      });
+      return {
+        center: { x: seat.center.x, y: seat.center.y, z: seat.center.z },
+        halfWidth: seat.halfWidth,
+        occupied,
+      };
+    });
+
+    const validated = validateObservationPosition({
+      position: pin.position,
+      seated: pin.seated,
+      standingEyeHeight: pin.standingEyeHeight,
+      targetCarIndex: targetCar,
+      carEnd,
+      walkLimit,
+      keepOutCircles,
+      seatsInCar,
+    });
+
+    if (validated.openDoor) {
+      openDoorImmediate(validated.openDoor);
+      cb.updateDoors(0);
+    }
+    cb.updateCarCulling(validated.x);
+
+    // 5. Apply validated player viewpoint, posture, car enclosure, and camera angles
+    this.eyePos.set(validated.x, validated.y, validated.z);
+    this.standingEyeHeight = validated.seated ? validated.standingEyeHeight : null;
+    this.seatEaseOffset.x = 0;
+    this.seatEaseOffset.y = 0;
+    this.seatEaseOffset.z = 0;
+    this.seatInView = null;
+    this.currentCarIndex = validated.carIndex;
+    const absX = Math.abs(validated.x);
+    this.isCrossingGangway = absX > carEnd - 0.15 && absX < carEnd + 1.65;
+    this.yaw = this.ty = Number.isFinite(pin.yaw) ? pin.yaw : 0;
+    this.pitch = this.tp = Math.max(-0.6, Math.min(0.72, Number.isFinite(pin.pitch) ? pin.pitch : 0));
+    this.moveFwd = this.moveRight = this.walkVelFwd = this.walkVelRight = 0;
+    this.stepAccum = 0;
+
+    this.camera.position.copy(this.eyePos);
+    this.camera.rotation.order = 'YXZ';
+    this.camera.rotation.y = this.yaw;
+    this.camera.rotation.x = this.pitch;
+    this.camera.rotation.z = 0;
+    this.camera.updateMatrixWorld();
+    audioEngine.setCarEnclosure(this.currentCarIndex, this.isCrossingGangway);
+
+    this.freePlayCtrl.lastRecallNotice = validated.notice;
+    this.setHint(validated.notice, 3.0);
+    this.notifyUI();
+    return { ok: true, adjusted: validated.adjusted, notice: validated.notice };
   }
 }

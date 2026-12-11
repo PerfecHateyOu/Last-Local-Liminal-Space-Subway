@@ -164,7 +164,9 @@ export function takePolaroidPhoto(G: GameEngine) {
     {
       unlimitedFilm: G.freePlay,
       stationName,
+      encounter: G.encounter,
       source: G.freePlay ? "freeplay" : "story",
+      rideId: G.freePlay ? undefined : G.rideId || undefined,
     },
   );
   if (!photo) return null;
