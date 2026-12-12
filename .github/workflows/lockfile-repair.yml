@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   repair:
-    runs-on: blacksmith-4vcpu-ubuntu-2404 # see ci.yml
+    runs-on: ubuntu-24.04 # see ci.yml
     steps:
       - uses: actions/checkout@v5
         with:
