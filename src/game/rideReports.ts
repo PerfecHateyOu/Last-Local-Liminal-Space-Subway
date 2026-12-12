@@ -66,8 +66,44 @@ export interface RideAnomalyItem {
   id: string;
   title: string;
   stop: string;
+  routeId?: 'G' | 'L' | '7';
+  stationName?: string;
+  /** Optional arrival game time (GT, seconds) of the stop where this anomaly was scored. */
+  t?: number;
+  /** Optional index into `RideReport.stops` linking this item to its exact stop visit. */
+  stopIdx?: number;
   desc: string;
   via?: 'flag' | 'photo' | 'both';
+}
+
+export interface RideReportPrintEntry {
+  id: string;
+  routeId: 'G' | 'L' | '7';
+  stop: string;
+  stationName?: string;
+  carIndex: number;
+  anomalyName?: string;
+  description?: string;
+  caught: string[];
+  hasAnomalyInFrustum: boolean;
+  /** Monotonic ride game time (GT, seconds) when the Polaroid was captured. */
+  t?: number;
+}
+
+export interface RideReportTapeEntry {
+  signalId: string;
+  title: string;
+  routeId: 'G' | 'L' | '7';
+  stop: string;
+  stationName?: string;
+  freq: string;
+  transcript: string;
+  gt: number;
+}
+
+export interface RideReportNotebook {
+  prints: RideReportPrintEntry[];
+  tapes: RideReportTapeEntry[];
 }
 
 export interface RideReport {
@@ -125,13 +161,18 @@ export interface RideReport {
     title: string;
     carLabel: 'Car A' | 'Car B' | 'Car C';
     stop: string;
+    routeId?: 'G' | 'L' | '7';
+    stationName?: string;
     t: number;
   }>;
   stops: StopLogRecord[];
   timeline: RideTimelineEvent[];
+  /** Optional ride-owned stop-grouped Polaroid & EVP metadata (backward compatible with v1 reports). */
+  notebook?: RideReportNotebook;
 }
 
 export interface RideReportBuildInput {
+  id?: string;
   completedAt?: number;
   routeId: 'G' | 'L' | '7';
   routeName: string;
@@ -165,6 +206,7 @@ export interface RideReportBuildInput {
   echoes: RideEchoDiscovery[];
   decisions: RideDecisionRecord[];
   events: RideTimelineEvent[];
+  notebook?: RideReportNotebook;
 }
 
 /**
@@ -271,14 +313,23 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
 
   const detected: RideAnomalyItem[] = [];
   const missedList: RideAnomalyItem[] = [];
-  for (const s of input.stopLog) {
+  for (let stopIdx = 0; stopIdx < input.stopLog.length; stopIdx++) {
+    const s = input.stopLog[stopIdx];
     const stopLabel = `${s.stop}${s.b ? 'b' : ''}`;
+    const stopT =
+      typeof s.t === 'number' && Number.isFinite(s.t) && s.t >= 0
+        ? Number(s.t.toFixed(2))
+        : undefined;
     for (const a of s.anoms) {
       const title = PSYCH_ENTRIES[a.id]?.title ?? a.desc;
       const item: RideAnomalyItem = {
         id: a.id,
         title,
         stop: stopLabel,
+        routeId: s.routeId ?? input.routeId,
+        ...(s.name ? { stationName: s.name } : {}),
+        ...(stopT !== undefined ? { t: stopT } : {}),
+        stopIdx,
         desc: a.desc,
         via: a.via,
       };
@@ -293,13 +344,16 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
 
   const stopsCopy: StopLogRecord[] = input.stopLog.map((s) => ({
     ...s,
+    ...(typeof s.t === 'number' && Number.isFinite(s.t) && s.t >= 0
+      ? { t: Number(s.t.toFixed(2)) }
+      : {}),
     anoms: s.anoms.map((a) => ({ ...a })),
     fps: [...s.fps],
   }));
 
   return {
     version: RIDE_REPORT_SCHEMA_VERSION,
-    id: `ride_${completedAt}_${Math.round(durationSec * 10)}`,
+    id: input.id && input.id.length > 0 ? input.id : `ride_${completedAt}_${Math.round(durationSec * 10)}`,
     completedAt,
     routeId: input.routeId,
     routeName: input.routeName,
@@ -357,10 +411,26 @@ export function buildRideReport(input: RideReportBuildInput): RideReport {
       title: e.title,
       carLabel: e.carLabel,
       stop: e.stop,
+      ...(e.routeId ? { routeId: e.routeId } : {}),
+      ...(e.stationName ? { stationName: e.stationName } : {}),
       t: safeNonNeg(Number(safeFinite(e.t, 0).toFixed(2)), 0),
     })),
     stops: stopsCopy,
     timeline,
+    ...(input.notebook
+      ? {
+          notebook: {
+            prints: input.notebook.prints.map((p) => ({
+              ...p,
+              ...(typeof p.t === 'number' && Number.isFinite(p.t) && p.t >= 0
+                ? { t: Number(p.t.toFixed(2)) }
+                : {}),
+              caught: [...p.caught],
+            })),
+            tapes: input.notebook.tapes.map((t) => ({ ...t })),
+          },
+        }
+      : {}),
   };
 }
 

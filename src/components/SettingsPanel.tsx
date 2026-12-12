@@ -712,9 +712,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
                   try {
                     const text = await file.text();
                     const res = importSaveBundle(text);
-                    if (res.ok) {
+                    if (res.ok || res.rollbackVerified === false) {
                       settings.reloadFromStorage();
-                      setErased(false);
+                      if (res.ok) setErased(false);
                       setDataTick((n) => n + 1);
                     }
                     setBackupNote({ ok: res.ok, text: res.message });

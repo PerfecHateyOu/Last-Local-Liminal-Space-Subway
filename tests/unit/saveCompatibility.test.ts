@@ -503,5 +503,289 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(rollbackRes.error).toBe('blocked');
     expect(map.get('gtrain-runs')).toBe(JSON.stringify([{ date: 100 }]));
     expect(map.has('gtrain-tapes')).toBe(false);
+    expect(rollbackRes.rollbackVerified).toBe(true);
+  });
+
+  it('A1: reproduces real quota exhaustion after shrinking Psych Log and writing Runs, freeing newly added keys before restoring original Psych Log', () => {
+    /** Byte-budgeted StorageLike simulating Chromium localStorage quota enforcement. */
+    class QuotaStorage implements StorageLike {
+      public data = new Map<string, string>();
+      constructor(public maxChars: number) {}
+      public usedChars(): number {
+        let total = 0;
+        for (const [k, v] of this.data) total += k.length + v.length;
+        return total;
+      }
+      getItem(key: string): string | null {
+        return this.data.has(key) ? this.data.get(key)! : null;
+      }
+      setItem(key: string, value: string): void {
+        const prev = this.data.get(key);
+        const delta = (prev === undefined ? key.length : 0) + value.length - (prev?.length ?? 0);
+        if (this.usedChars() + delta > this.maxChars) {
+          const err = new Error('QuotaExceededError');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        this.data.set(key, value);
+      }
+      removeItem(key: string): void {
+        this.data.delete(key);
+      }
+    }
+
+    // 1. Existing Psych Log contains a large entry (seen: 20) plus an unrelated non-game key
+    const largePsych: Record<string, { seen: number; caught: number; first: number }> = {
+      adswap: { seen: 20, caught: 12, first: 1700000000000 },
+    };
+    for (let i = 0; i < 60; i++) {
+      largePsych[`entry_${String(i).padStart(3, '0')}`] = { seen: i + 1, caught: i, first: 1700000000000 + i };
+    }
+    const origPsychStr = JSON.stringify(largePsych);
+    const unrelatedKey = 'unrelated-user-key';
+    const unrelatedVal = 'keep-me-intact-' + 'x'.repeat(200);
+
+    // Build a valid backup that shrinks Psych Log to {}, writes a sizeable Runs archive,
+    // and overflows quota on Tapes.
+    const incomingRuns = Array.from({ length: 45 }, (_, i) => ({
+      date: 1710000000000 + i * 1000,
+      route: 'G',
+      san: 80,
+      acc: { correct: 3, miss: 1, fp: 0 },
+    }));
+    const incomingRunsStr = JSON.stringify(incomingRuns);
+    const incomingTapes: Record<string, { first: number; count: number }> = {};
+    for (let i = 0; i < 80; i++) {
+      incomingTapes[`tape_${String(i).padStart(3, '0')}`] = { first: 1710000000000 + i, count: 1 };
+    }
+    const incomingTapesStr = JSON.stringify(incomingTapes);
+
+    // Budget: enough for unrelated + origPsych + meta, AND enough for unrelated + {} + incomingRuns,
+    // NOT enough for unrelated + origPsych + incomingRuns (so naive rollback BEFORE removing Runs would fail!),
+    // AND NOT enough for unrelated + {} + incomingRuns + incomingTapes (so Tapes write triggers QuotaExceededError).
+    const origMeta = JSON.stringify({ version: SAVE_SCHEMA_VERSION, status: 'ready', migratedAt: 1705000000000 });
+    const baselineSize =
+      unrelatedKey.length + unrelatedVal.length +
+      'gtrain-psychlog'.length + origPsychStr.length +
+      SAVE_META_KEY.length + origMeta.length;
+    const afterRunsSize =
+      unrelatedKey.length + unrelatedVal.length +
+      'gtrain-psychlog'.length + 2 +
+      'gtrain-runs'.length + incomingRunsStr.length +
+      SAVE_META_KEY.length + origMeta.length;
+    const maxBudget = Math.max(baselineSize, afterRunsSize) + 80;
+    // Sanity check our test reproduces the exact squeeze:
+    expect(baselineSize + 'gtrain-runs'.length + incomingRunsStr.length).toBeGreaterThan(maxBudget);
+    expect(afterRunsSize + 'gtrain-tapes'.length + incomingTapesStr.length).toBeGreaterThan(maxBudget);
+
+    const store = new QuotaStorage(maxBudget);
+    store.setItem(unrelatedKey, unrelatedVal);
+    store.setItem(SAVE_META_KEY, origMeta);
+    store.setItem('gtrain-psychlog', origPsychStr);
+
+    const backup = {
+      app: 'last-local',
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      exportedAt: 1710000050000,
+      data: {
+        'gtrain-psychlog': {},
+        'gtrain-runs': incomingRuns,
+        'gtrain-tapes': incomingTapes,
+      },
+    };
+
+    const res = importSaveBundle(JSON.stringify(backup), store, 1710000050001);
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('quota');
+    expect(res.rollbackVerified).toBe(true);
+    expect(res.message).toMatch(/verified restored/i);
+
+    // Original Psych Log with seen: 20 is completely preserved!
+    expect(store.getItem('gtrain-psychlog')).toBe(origPsychStr);
+    expect(JSON.parse(store.getItem('gtrain-psychlog')!).adswap.seen).toBe(20);
+    // Newly written Runs and Tapes are removed
+    expect(store.getItem('gtrain-runs')).toBeNull();
+    expect(store.getItem('gtrain-tapes')).toBeNull();
+    // Metadata & unrelated keys are intact
+    expect(store.getItem(SAVE_META_KEY)).toBe(origMeta);
+    expect(store.getItem(unrelatedKey)).toBe(unrelatedVal);
+  });
+
+  it('A1: frees enlarged overwritten keys before restoring originals and never claims restoration succeeded if rollback fails', () => {
+    // 1. Overwritten key grows larger than original, then a sibling write fails -> rollback frees enlarged key first
+    class QuotaStorage implements StorageLike {
+      public data = new Map<string, string>();
+      constructor(public maxChars: number) {}
+      used() {
+        let n = 0;
+        for (const [k, v] of this.data) n += k.length + v.length;
+        return n;
+      }
+      getItem(k: string) {
+        return this.data.has(k) ? this.data.get(k)! : null;
+      }
+      setItem(k: string, v: string) {
+        const prev = this.data.get(k);
+        const delta = (prev === undefined ? k.length : 0) + v.length - (prev?.length ?? 0);
+        if (this.used() + delta > this.maxChars) {
+          const e = new Error('QuotaExceededError');
+          e.name = 'QuotaExceededError';
+          throw e;
+        }
+        this.data.set(k, v);
+      }
+      removeItem(k: string) {
+        this.data.delete(k);
+      }
+    }
+
+    const origRuns = JSON.stringify([{ date: 1000 }]);
+    const origTapes: Record<string, { first: number; count: number }> = {};
+    for (let i = 0; i < 40; i++) origTapes[`t_${i}`] = { first: 1000 + i, count: 2 };
+    const origTapesStr = JSON.stringify(origTapes);
+
+    const hugeRuns = Array.from({ length: 45 }, (_, i) => ({ date: 2000 + i, route: 'G', san: 70 }));
+    const hugeRunsStr = JSON.stringify(hugeRuns);
+    const hugeEchoes: Record<string, { first: number; count: number }> = {};
+    for (let i = 0; i < 60; i++) hugeEchoes[`e_${i}`] = { first: 2000 + i, count: 1 };
+
+    const budget = Math.max(
+      'gtrain-tapes'.length + origTapesStr.length + 'gtrain-runs'.length + origRuns.length,
+      'gtrain-tapes'.length + 2 + 'gtrain-runs'.length + hugeRunsStr.length
+    ) + 40;
+    const qs = new QuotaStorage(budget);
+    qs.setItem('gtrain-tapes', origTapesStr);
+    qs.setItem('gtrain-runs', origRuns);
+
+    const res = importSaveBundle(
+      JSON.stringify({
+        app: 'last-local',
+        schemaVersion: SAVE_SCHEMA_VERSION,
+        exportedAt: 1710000100000,
+        data: { 'gtrain-tapes': {}, 'gtrain-runs': hugeRuns, 'gtrain-echoes': hugeEchoes },
+      }),
+      qs
+    );
+    expect(res.ok).toBe(false);
+    expect(res.error).toBe('quota');
+    expect(res.rollbackVerified).toBe(true);
+    expect(qs.getItem('gtrain-tapes')).toBe(origTapesStr);
+    expect(qs.getItem('gtrain-runs')).toBe(origRuns);
+    expect(qs.getItem('gtrain-echoes')).toBeNull();
+
+    // 2. Rollback failure itself is surfaced honestly (never claims restoration succeeded)
+    const backing = new Map<string, string>([
+      ['gtrain-psychlog', JSON.stringify({ adswap: { seen: 20, caught: 10, first: 100 } })],
+    ]);
+    let failAllWritesAfterFirst = false;
+    const hostileStore: StorageLike = {
+      getItem: (k) => (backing.has(k) ? backing.get(k)! : null),
+      setItem: (k, v) => {
+        if (failAllWritesAfterFirst) {
+          const e = new Error('QuotaExceededError');
+          e.name = 'QuotaExceededError';
+          throw e;
+        }
+        backing.set(k, v);
+        failAllWritesAfterFirst = true;
+      },
+      removeItem: (k) => {
+        backing.delete(k);
+      },
+    };
+
+    const hostileRes = importSaveBundle(
+      JSON.stringify({
+        app: 'last-local',
+        schemaVersion: SAVE_SCHEMA_VERSION,
+        exportedAt: 1710000100001,
+        data: {
+          'gtrain-psychlog': {},
+          'gtrain-runs': [{ date: 1000 }],
+        },
+      }),
+      hostileStore
+    );
+    expect(hostileRes.ok).toBe(false);
+    expect(hostileRes.rollbackVerified).toBe(false);
+    expect(hostileRes.rollbackFailedKeys).toContain('gtrain-psychlog');
+    expect(hostileRes.message).not.toMatch(/was verified restored|was preserved/i);
+    expect(hostileRes.message).toMatch(/rollback could not verify|partially restored/i);
+  });
+
+  it('A3: repairs fractional positive legacy ending counts (>= 1), rejects invalid/zero counts without fabricating discoveries, and round-trips export -> import idempotently', () => {
+    const store = new MemoryStorage();
+    store.data.set(
+      'courtSq_endingsArchive',
+      JSON.stringify({
+        // Positive fractional count (exact Codex repro: 0.5 previously floored to 0 -> rejected on re-import)
+        civilian_extraction: { discoveredAt: 1700000100000, count: 0.5 },
+        // Positive fractional > 1 floors cleanly to 2
+        dawn_horizon: { first: 1700000200000, count: 2.7 },
+        // Valid integer preserved verbatim
+        secret_mask: { id: 'secret_mask', discoveredAt: 1700000300000, count: 4 },
+        // Omitted count with valid legacy timestamp repairs to 1
+        signal_archivist: { first: 1700000400000 },
+        // Invalid counts MUST be rejected without fabricating discoveries
+        eternal_commute: { discoveredAt: 1700000500000, count: 0 },
+        exposed: { discoveredAt: 1700000600000, count: -3 },
+        collapse: { discoveredAt: 1700000700000, count: 'two' },
+        skyward_void: { count: 0 },
+      })
+    );
+
+    const mig1 = ensureSaveCompatibility(store, 1710000000000);
+    expect(mig1.status).toBe('migrated');
+
+    const endings1 = safeReadJson<Record<string, any>>('gtrain-endings', {}, store);
+    expect(endings1).toEqual({
+      civilian_extraction: { id: 'civilian_extraction', discoveredAt: 1700000100000, count: 1 },
+      dawn_horizon: { id: 'dawn_horizon', discoveredAt: 1700000200000, count: 2 },
+      secret_mask: { id: 'secret_mask', discoveredAt: 1700000300000, count: 4 },
+      signal_archivist: { id: 'signal_archivist', discoveredAt: 1700000400000, count: 1 },
+    });
+    // Zero, negative, and non-numeric entries were NEVER fabricated into discoveries
+    expect(endings1.eternal_commute).toBeUndefined();
+    expect(endings1.exposed).toBeUndefined();
+    expect(endings1.collapse).toBeUndefined();
+    expect(endings1.skyward_void).toBeUndefined();
+
+    // Idempotent second compatibility pass produces identical result
+    const mig2 = ensureSaveCompatibility(store, 1710000005000);
+    expect(mig2.status).toBe('up_to_date');
+    expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, store)).toEqual(endings1);
+
+    // Export -> fresh import round-trip MUST succeed cleanly (including normalized legacy key)
+    const exported = exportSaveBundle(store, 1710000010000);
+    const freshStore = new MemoryStorage();
+    const imported = importSaveBundle(JSON.stringify(exported), freshStore, 1710000011000);
+    expect(imported.ok).toBe(true);
+    expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, freshStore)).toEqual(endings1);
+
+    // Invalid entry in gtrain-endings falls back to valid entry in courtSq_endingsArchive,
+    // while invalid-only entry in gtrain-endings is stripped cleanly.
+    resetSaveManagerStateForTests();
+    const repairStore = new MemoryStorage();
+    repairStore.setItem(SAVE_META_KEY, JSON.stringify({ version: SAVE_SCHEMA_VERSION, status: 'ready', migratedAt: 1 }));
+    repairStore.setItem(
+      'gtrain-endings',
+      JSON.stringify({
+        civilian_extraction: { discoveredAt: 100, count: 0 },
+        dawn_horizon: { discoveredAt: 200, count: 0.5 },
+        exposed: { discoveredAt: 300, count: 0 },
+      })
+    );
+    repairStore.setItem(
+      'courtSq_endingsArchive',
+      JSON.stringify({
+        civilian_extraction: { discoveredAt: 99, count: 2 },
+      })
+    );
+    ensureSaveCompatibility(repairStore, 1710000020000);
+    expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, repairStore)).toEqual({
+      civilian_extraction: { id: 'civilian_extraction', discoveredAt: 99, count: 2 },
+      dawn_horizon: { id: 'dawn_horizon', discoveredAt: 200, count: 1 },
+    });
   });
 });
+

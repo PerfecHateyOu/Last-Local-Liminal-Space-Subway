@@ -13,7 +13,7 @@
  * - Interrupted migrations (`status: 'migrating'`) recover cleanly on next boot.
  */
 
-import { sanitizeRideReports } from './rideReportSchema';
+import { RIDE_REPORT_ENDING_IDS, sanitizeRideReports } from './rideReportSchema';
 import { hasUnsafeObjectKey, isValidSavePayload, normalizeEndings } from './saveShapes';
 
 export const SAVE_SCHEMA_VERSION = 1;
@@ -164,18 +164,25 @@ export function ensureSaveCompatibility(
 
   readOnlyMode = false;
 
+  const knownEndingIds = new Set<string>(RIDE_REPORT_ENDING_IDS);
   const repairEndings = () => {
     const primary = safeReadJson<unknown>('gtrain-endings', null, storage);
     const legacy = safeReadJson<unknown>('courtSq_endingsArchive', null, storage);
     const endings = normalizeEndings(primary, legacy, now);
-    if (Object.keys(endings).length) {
-      const stored =
-        primary && typeof primary === 'object' && !Array.isArray(primary)
-          ? (primary as Record<string, unknown>)
-          : {};
+    const stored =
+      primary && typeof primary === 'object' && !Array.isArray(primary)
+        ? (primary as Record<string, unknown>)
+        : null;
+    const hasNormalized = Object.keys(endings).length > 0;
+    const hasInvalidKnownPrimary =
+      stored !== null && Object.keys(stored).some((k) => knownEndingIds.has(k) && !(k in endings));
+
+    if (hasNormalized || hasInvalidKnownPrimary) {
       const next: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(stored)) {
-        if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+      if (stored) {
+        for (const [k, v] of Object.entries(stored)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+          if (knownEndingIds.has(k)) continue;
           next[k] = v;
         }
       }
@@ -284,6 +291,10 @@ export interface SaveImportResult {
   ok: boolean;
   restoredKeys: number;
   droppedRideReports?: number;
+  /** True only when post-failure rollback was verified key-by-key against the pre-import snapshot. */
+  rollbackVerified?: boolean;
+  /** Keys whose post-failure storage values did not match the pre-import snapshot. */
+  rollbackFailedKeys?: string[];
   error?: 'invalid_json' | 'invalid_format' | 'unsupported_version' | 'readonly' | 'quota' | 'blocked';
   message: string;
 }
@@ -292,6 +303,7 @@ const ALLOWED_BACKUP_KEYS = new Set<string>(LEGACY_DATA_KEYS);
 
 /**
  * Exports all valid persistent Last Local keys into a portable versioned JSON bundle.
+ * Normalizes ending archives so repaired legacy records always round-trip cleanly through import.
  * Skips missing or corrupt keys without throwing.
  */
 export function exportSaveBundle(
@@ -300,13 +312,36 @@ export function exportSaveBundle(
 ): SaveBackupBundle {
   const data: SaveBackupBundle['data'] = {};
   if (storage) {
+    let rawEndings: unknown = undefined;
+    let rawLegacyEndings: unknown = undefined;
     for (const key of LEGACY_DATA_KEYS) {
       try {
         const raw = storage.getItem(key);
         if (raw === null || raw === '') continue;
-        data[key] = JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        if (key === 'gtrain-endings') {
+          rawEndings = parsed;
+        } else if (key === 'courtSq_endingsArchive') {
+          rawLegacyEndings = parsed;
+        } else {
+          data[key] = parsed;
+        }
       } catch {
         /* skip corrupt key */
+      }
+    }
+    if (rawEndings !== undefined || rawLegacyEndings !== undefined) {
+      const normalizedPrimary = normalizeEndings(rawEndings, rawLegacyEndings, now);
+      if (Object.keys(normalizedPrimary).length > 0) {
+        data['gtrain-endings'] = normalizedPrimary;
+      } else if (rawEndings !== undefined && isValidSavePayload('gtrain-endings', rawEndings)) {
+        data['gtrain-endings'] = rawEndings;
+      }
+      if (rawLegacyEndings !== undefined) {
+        const normalizedLegacy = normalizeEndings(rawLegacyEndings, null, now);
+        if (Object.keys(normalizedLegacy).length > 0) {
+          data['courtSq_endingsArchive'] = normalizedLegacy;
+        }
       }
     }
   }
@@ -470,16 +505,117 @@ export function importSaveBundle(
     };
   }
 
-  const rollback = () => {
-    for (const [k, prev] of snapshot.entries()) {
+  /**
+   * Space-freeing, verified rollback against the pre-import snapshot:
+   * 1. Remove newly introduced keys (`prev === null`) first so they immediately release quota.
+   * 2. Remove any overwritten key whose current payload is larger than its original snapshot value.
+   * 3. Restore original values; if a restore hits QuotaExceededError, remove any remaining dirty
+   *    keys to reclaim maximum space before retrying the un-restored keys.
+   * 4. Read back every snapshotted key and verify exact equality against the snapshot.
+   * Never silently claims restoration succeeded unless every key is verified.
+   */
+  const rollbackAndVerify = (): { verified: boolean; failedKeys: string[] } => {
+    const safeGet = (k: string): { ok: boolean; value: string | null } => {
       try {
-        if (storage.getItem(k) === prev) continue;
-        if (prev === null) storage.removeItem(k);
-        else storage.setItem(k, prev);
+        return { ok: true, value: storage.getItem(k) };
       } catch {
-        /* best effort rollback */
+        return { ok: false, value: null };
+      }
+    };
+
+    // Phase 1: remove newly introduced keys (prev === null) to free quota immediately
+    for (const [k, prev] of snapshot.entries()) {
+      if (prev !== null) continue;
+      const cur = safeGet(k);
+      if (!cur.ok || cur.value !== null) {
+        try {
+          storage.removeItem(k);
+        } catch {
+          /* recorded during verification phase */
+        }
       }
     }
+
+    // Phase 2: remove overwritten keys whose incoming value grew larger than the original snapshot
+    for (const [k, prev] of snapshot.entries()) {
+      if (prev === null) continue;
+      const cur = safeGet(k);
+      if (cur.ok && cur.value !== null && cur.value !== prev && cur.value.length > prev.length) {
+        try {
+          storage.removeItem(k);
+        } catch {
+          /* recorded during verification phase */
+        }
+      }
+    }
+
+    // Phase 3: restore original values; on quota pressure, clear remaining dirty keys and retry once
+    const restoreOriginalPass = (): { hitQuota: boolean } => {
+      let hitQuota = false;
+      for (const [k, prev] of snapshot.entries()) {
+        if (prev === null) continue;
+        const cur = safeGet(k);
+        if (cur.ok && cur.value === prev) continue;
+        try {
+          storage.setItem(k, prev);
+        } catch (err) {
+          if (isQuotaError(err)) hitQuota = true;
+        }
+      }
+      return { hitQuota };
+    };
+
+    const firstPass = restoreOriginalPass();
+    if (firstPass.hitQuota) {
+      // Reclaim space from any remaining modified keys (e.g. same-size/smaller incoming values)
+      for (const [k, prev] of snapshot.entries()) {
+        if (prev === null) continue;
+        const cur = safeGet(k);
+        if (cur.ok && cur.value !== null && cur.value !== prev) {
+          try {
+            storage.removeItem(k);
+          } catch {
+            /* recorded during verification phase */
+          }
+        }
+      }
+      restoreOriginalPass();
+    }
+
+    // Phase 4: verify resulting storage state against snapshot for every affected key
+    const failedKeys: string[] = [];
+    for (const [k, prev] of snapshot.entries()) {
+      const cur = safeGet(k);
+      if (!cur.ok || cur.value !== prev) {
+        failedKeys.push(k);
+      }
+    }
+    return { verified: failedKeys.length === 0, failedKeys };
+  };
+
+  const buildRollbackFailureResult = (full: boolean): SaveImportResult => {
+    const rb = rollbackAndVerify();
+    if (rb.verified) {
+      return {
+        ok: false,
+        restoredKeys: 0,
+        rollbackVerified: true,
+        error: full ? 'quota' : 'blocked',
+        message: full
+          ? 'Storage is full. Import cancelled and previous progress was verified restored.'
+          : 'Browser storage blocked the import. Previous progress was verified restored.',
+      };
+    }
+    return {
+      ok: false,
+      restoredKeys: 0,
+      rollbackVerified: false,
+      rollbackFailedKeys: rb.failedKeys,
+      error: full ? 'quota' : 'blocked',
+      message: full
+        ? 'Storage is full and automatic rollback could not verify full restoration of previous data. Free browser storage and re-import a backup.'
+        : 'Browser storage blocked the import and automatic rollback could not verify full restoration of previous data. Please re-import a backup once storage is available.',
+    };
   };
 
   try {
@@ -489,16 +625,7 @@ export function importSaveBundle(
     // Re-run compatibility marker so migrated metadata stays consistent
     const compat = ensureSaveCompatibility(storage, now);
     if (compat.status === 'quota_error' || compat.status === 'storage_unavailable') {
-      const full = compat.status === 'quota_error';
-      rollback();
-      return {
-        ok: false,
-        restoredKeys: 0,
-        error: full ? 'quota' : 'blocked',
-        message: full
-          ? 'Storage is full. Import cancelled and previous progress restored.'
-          : 'Browser storage blocked the import. Previous progress was restored.',
-      };
+      return buildRollbackFailureResult(compat.status === 'quota_error');
     }
     return {
       ok: true,
@@ -510,14 +637,6 @@ export function importSaveBundle(
           : `Imported ${incomingEntries.length} saved ${incomingEntries.length === 1 ? 'record' : 'records'}.`,
     };
   } catch (err) {
-    rollback();
-    return {
-      ok: false,
-      restoredKeys: 0,
-      error: isQuotaError(err) ? 'quota' : 'blocked',
-      message: isQuotaError(err)
-        ? 'Storage is full. Import cancelled and previous progress restored.'
-        : 'Browser storage blocked the import. Previous progress was restored.',
-    };
+    return buildRollbackFailureResult(isQuotaError(err));
   }
 }

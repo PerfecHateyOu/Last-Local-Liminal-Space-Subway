@@ -72,3 +72,140 @@ test('old-format saves load: legacy endings key, settings and tutorial flag', as
   const legacy = await page.evaluate(() => (window as any).__END.ENDINGS && localStorage.getItem('courtSq_endingsArchive'));
   expect(legacy).not.toBeNull(); // only migrated when a new ending is recorded
 });
+
+test('A1: real Chromium localStorage quota failure during backup import frees newly written keys and restores original Psych Log', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean((window as any).__G));
+
+  // Build an existing Psych Log (~120 KB) with adswap.seen = 20, then fill remaining Chromium localStorage
+  // quota with an unrelated key so there is room for incoming Runs (~130 KB) ONLY after Psych Log shrinks to {},
+  // and NOT room for both original Psych Log + incoming Runs simultaneously (reproducing the exact audit defect).
+  const backupJson = await page.evaluate(() => {
+    localStorage.clear();
+    const psych: Record<string, { seen: number; caught: number; first: number; lastStation?: string }> = {
+      adswap: { seen: 20, caught: 12, first: 1700000000000, lastStation: 'Fulton St' },
+    };
+    for (let i = 0; i < 1400; i++) {
+      psych[`anom_${String(i).padStart(4, '0')}`] = {
+        seen: 1,
+        caught: 1,
+        first: 1700000000000 + i,
+        lastStation: 'Hoyt-Schermerhorn',
+      };
+    }
+    const psychStr = JSON.stringify(psych);
+    localStorage.setItem('gtrain-psychlog', psychStr);
+
+    // Fill quota with an unrelated key down to ~40 KB free headroom using binary search
+    const fillKey = 'unrelated-quota-filler';
+    let lo = 0;
+    let hi = 5_200_000;
+    while (hi - lo > 4096) {
+      const mid = (lo + hi) >> 1;
+      try {
+        localStorage.setItem(fillKey, 'x'.repeat(mid));
+        lo = mid;
+      } catch {
+        hi = mid;
+      }
+    }
+    const targetFiller = Math.max(0, lo - 40_000);
+    localStorage.setItem(fillKey, 'x'.repeat(targetFiller));
+
+    // Incoming Runs is ~psychStr.length (fits once Psych Log shrinks to {}),
+    // Incoming Tapes is ~300 KB (overflows Chromium quota).
+    const runs = Array.from({ length: 1400 }, (_, i) => ({
+      date: 1710000000000 + i,
+      route: 'G',
+      san: 80,
+      acc: { correct: 1, miss: 0, fp: 0 },
+    }));
+    const tapes: Record<string, { first: number; count: number }> = {};
+    for (let i = 0; i < 4500; i++) {
+      tapes[`tape_${String(i).padStart(5, '0')}`] = { first: 1710000000000 + i, count: 1 };
+    }
+    return JSON.stringify({
+      app: 'last-local',
+      schemaVersion: 1,
+      exportedAt: 1710000050000,
+      data: {
+        'gtrain-psychlog': {},
+        'gtrain-runs': runs,
+        'gtrain-tapes': tapes,
+      },
+    });
+  });
+
+  // Upload via Settings -> Import backup
+  await page.getByRole('button', { name: /Settings/i }).first().click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'quota-backup.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(backupJson, 'utf-8'),
+  });
+
+  await expect(page.getByText(/verified restored/i)).toBeVisible({ timeout: 15_000 });
+
+  const after = await page.evaluate(() => ({
+    seen: JSON.parse(localStorage.getItem('gtrain-psychlog') || '{}')?.adswap?.seen ?? null,
+    runs: localStorage.getItem('gtrain-runs'),
+    tapes: localStorage.getItem('gtrain-tapes'),
+    hasUnrelated: localStorage.getItem('unrelated-quota-filler') !== null,
+  }));
+  expect(after.seen).toBe(20);
+  expect(after.runs).toBeNull();
+  expect(after.tapes).toBeNull();
+  expect(after.hasUnrelated).toBe(true);
+});
+
+test('A3: fractional legacy ending count (0.5) migrates to 1 and round-trips through backup export and import', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem(
+      'courtSq_endingsArchive',
+      JSON.stringify({
+        civilian_extraction: { discoveredAt: 1700000100000, count: 0.5 },
+        exposed: { discoveredAt: 1700000200000, count: 0 },
+      })
+    );
+  });
+  await page.reload();
+  await page.waitForFunction(() => Boolean((window as any).__G));
+
+  const migrated = await page.evaluate(() => JSON.parse(localStorage.getItem('gtrain-endings') || '{}'));
+  expect(migrated).toEqual({
+    civilian_extraction: { id: 'civilian_extraction', discoveredAt: 1700000100000, count: 1 },
+  });
+
+  // Export via Settings -> Backup -> Clear -> Re-import via Settings UI
+  await page.getByRole('button', { name: /Settings/i }).first().click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: /Export backup/i }).click(),
+  ]);
+  const stream = await download.createReadStream();
+  const chunks: Buffer[] = [];
+  if (stream) {
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+  }
+  const exportedBuffer = Buffer.concat(chunks);
+
+  await page.evaluate(() => localStorage.clear());
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'reimport-backup.json',
+    mimeType: 'application/json',
+    buffer: exportedBuffer,
+  });
+
+  await expect(page.getByText(/Backup imported/i)).toBeVisible({ timeout: 15_000 });
+  const roundTripped = await page.evaluate(() => JSON.parse(localStorage.getItem('gtrain-endings') || '{}'));
+  expect(roundTripped).toEqual({
+    civilian_extraction: { id: 'civilian_extraction', discoveredAt: 1700000100000, count: 1 },
+  });
+});
+

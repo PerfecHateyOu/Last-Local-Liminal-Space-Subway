@@ -344,4 +344,193 @@ describe('Wave 1 Milestone A — Resource Lifecycle & Ownership Reliability', ()
       (globalThis as any).window = prevWin;
     }
   });
+
+  test('A2: silenceRide cancels scheduled ramps and zeroes train ambience buses while preserving shared AudioContext and restoring cleanly on remount', async () => {
+    interface TrackedParam {
+      value: number;
+      target: number;
+      cancelCalls: number;
+      setValueCalls: number[];
+      rampCalls: number[];
+      setTargetCalls: number[];
+      setValueAtTime: (v: number) => void;
+      linearRampToValueAtTime: (v: number) => void;
+      exponentialRampToValueAtTime: (v: number) => void;
+      setTargetAtTime: (v: number) => void;
+      cancelScheduledValues: () => void;
+    }
+    const makeParam = (): TrackedParam => {
+      const p: TrackedParam = {
+        value: 0,
+        target: 0,
+        cancelCalls: 0,
+        setValueCalls: [],
+        rampCalls: [],
+        setTargetCalls: [],
+        setValueAtTime(v: number) {
+          this.value = v;
+          this.target = v;
+          this.setValueCalls.push(v);
+        },
+        linearRampToValueAtTime(v: number) {
+          this.target = v;
+          this.rampCalls.push(v);
+        },
+        exponentialRampToValueAtTime(v: number) {
+          this.target = v;
+          this.rampCalls.push(v);
+        },
+        setTargetAtTime(v: number) {
+          this.target = v;
+          this.setTargetCalls.push(v);
+        },
+        cancelScheduledValues() {
+          this.cancelCalls++;
+        },
+      };
+      return p;
+    };
+
+    let bufferSourcesCreated = 0;
+    let oscillatorsCreated = 0;
+    const makeNode = (kind: 'generic' | 'bufferSource' | 'oscillator' = 'generic') => {
+      if (kind === 'bufferSource') bufferSourcesCreated++;
+      if (kind === 'oscillator') oscillatorsCreated++;
+      const n: any = {
+        connect: (dest: any) => dest,
+        disconnect: () => {},
+        gain: makeParam(),
+        frequency: makeParam(),
+        Q: makeParam(),
+        pan: makeParam(),
+        delayTime: makeParam(),
+        threshold: makeParam(),
+        knee: makeParam(),
+        ratio: makeParam(),
+        attack: makeParam(),
+        release: makeParam(),
+        curve: null,
+        oversample: 'none',
+        type: 'sine',
+        buffer: null,
+        loop: false,
+      };
+      if (kind !== 'generic') {
+        n.start = () => {};
+        n.stop = () => {};
+        n.onended = null;
+      }
+      return n;
+    };
+
+    let ctxCreations = 0;
+    class TrackingAudioContext {
+      public sampleRate = 8000;
+      public currentTime = 1.0;
+      public state: AudioContextState = 'running';
+      public destination = makeNode();
+      constructor() {
+        ctxCreations++;
+      }
+      createGain() { return makeNode(); }
+      createBiquadFilter() { return makeNode(); }
+      createStereoPanner() { return makeNode(); }
+      createWaveShaper() { return makeNode(); }
+      createDelay() { return makeNode(); }
+      createDynamicsCompressor() { return makeNode(); }
+      createConvolver() { return makeNode(); }
+      createOscillator() { return makeNode('oscillator'); }
+      createBufferSource() { return makeNode('bufferSource'); }
+      createBuffer(_c: number, len: number) {
+        return { duration: len / this.sampleRate, getChannelData: () => new Float32Array(len) };
+      }
+      resume() { return Promise.resolve(); }
+      suspend() { return Promise.resolve(); }
+      close() {
+        this.state = 'closed';
+        return Promise.resolve();
+      }
+    }
+
+    const prevAC = (globalThis as any).AudioContext;
+    const prevWin = (globalThis as any).window;
+    (globalThis as any).window = { ...(prevWin ?? {}), AudioContext: TrackingAudioContext };
+    (globalThis as any).AudioContext = TrackingAudioContext;
+
+    try {
+      const engine = new AudioEngine();
+      engine.init(false);
+      expect(ctxCreations).toBe(1);
+
+      // Simulate active moving train with scheduled ramps, open-air wind, and gangway roar
+      engine.setBedLevel(1.0, 0.5);
+      engine.setMasterLevel(0.85, 0.5);
+      engine.updateTrainSpeed(0.95);
+      engine.setOpenAir(0.8);
+      engine.gangwayWind(0.7);
+      const persistentBeforeUnmount = (engine as any).persistentSources.length;
+
+      // Unmount path calls silenceRide()
+      engine.silenceRide();
+      expect(engine.isRideSilenced()).toBe(true);
+      expect(engine.getAudioContext()?.state).toBe('running'); // shared context preserved
+
+      // Every continuous train ambience gain must be cancelled and snapped to 0
+      const masterGain = (engine as any).masterGain.gain as TrackedParam;
+      const bedGain = (engine as any).bedGain.gain as TrackedParam;
+      const rumbleGain = (engine as any).rumbleGain.gain as TrackedParam;
+      const openAirGain = (engine as any).openAirGain.gain as TrackedParam;
+      const gangwayRoarGain = (engine as any).gangwayRoarGain.gain as TrackedParam;
+      expect(masterGain.value).toBe(0);
+      expect(masterGain.target).toBe(0);
+      expect(masterGain.cancelCalls).toBeGreaterThan(0);
+      expect(bedGain.value).toBe(0);
+      expect(bedGain.target).toBe(0);
+      expect(bedGain.cancelCalls).toBeGreaterThan(0);
+      expect(rumbleGain.value).toBe(0);
+      expect(rumbleGain.target).toBe(0);
+      expect(openAirGain.value).toBe(0);
+      expect(openAirGain.target).toBe(0);
+      expect(gangwayRoarGain.value).toBe(0);
+      expect(gangwayRoarGain.target).toBe(0);
+
+      // Stray speed/wind/openAir calls while unmounted must NOT wake ambience
+      engine.updateTrainSpeed(1.0);
+      engine.gangwayWind(0.9);
+      engine.setOpenAir(0.9);
+      expect(rumbleGain.target).toBe(0);
+      expect(openAirGain.target).toBe(0);
+      expect(gangwayRoarGain.target).toBe(0);
+
+      // Remount re-invokes init() and starts a new ride -> no duplicate sources, ambience cleanly restores
+      const sourcesBeforeRemount = bufferSourcesCreated + oscillatorsCreated;
+      engine.init(false);
+      expect(ctxCreations).toBe(1);
+      expect((engine as any).persistentSources.length).toBe(persistentBeforeUnmount);
+      expect(bufferSourcesCreated + oscillatorsCreated).toBe(sourcesBeforeRemount);
+
+      const { settings } = await import('../../src/settings');
+      const prevGameVol = settings.get().gameVolume;
+      const prevMusicVol = settings.get().musicVolume;
+      settings.set({ gameVolume: 0.7, musicVolume: 0.5 });
+      engine.restoreRideAmbience(0.85, 1.0, 0.25);
+      expect(engine.isRideSilenced()).toBe(false);
+      expect(masterGain.target).toBeCloseTo(0.85, 3);
+      expect(bedGain.target).toBeCloseTo(1.0, 3);
+      expect((engine as any).gameVol.gain.target).toBeCloseTo(0.7, 3);
+
+      // Respects mute setting on restore
+      engine.setMute(true);
+      engine.silenceRide();
+      engine.restoreRideAmbience(0.85, 1.0, 0.25);
+      expect((engine as any).outGain.gain.target).toBe(0);
+
+      settings.set({ gameVolume: prevGameVol, musicVolume: prevMusicVol });
+      engine.dispose();
+    } finally {
+      (globalThis as any).AudioContext = prevAC;
+      (globalThis as any).window = prevWin;
+    }
+  });
 });
+

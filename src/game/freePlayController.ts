@@ -1,5 +1,6 @@
 import { SEGS } from '../constants';
 import type { SegmentDef, TransitLineRoute } from '../types';
+import type { ObservationPin } from './observationDeck';
 
 export type FreePlayLighting = 'midnight' | 'dusk' | 'dawn' | 'emergency';
 export type FreePlayWeather = 'clear' | 'rain' | 'fog';
@@ -76,6 +77,8 @@ export class FreePlayController {
   public audioMix: FreePlayAudioMix = 'balanced';
   public photoGuide: FreePlayPhotoGuide = 'none';
   public ambientHorrorEnabled = false;
+  public observationPin: ObservationPin | null = null;
+  public lastRecallNotice = '';
 
   public reset() {
     this.cruiseHold = false;
@@ -87,6 +90,8 @@ export class FreePlayController {
     this.audioMix = 'balanced';
     this.photoGuide = 'none';
     this.ambientHorrorEnabled = false;
+    this.observationPin = null;
+    this.lastRecallNotice = '';
   }
 
   /** Find the segment index for a non-false station stop number (2..N), or -1 if invalid. */

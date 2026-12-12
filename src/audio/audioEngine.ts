@@ -33,6 +33,7 @@ export class AudioEngine {
   private paVoice: PaVoice | null = null;
   private lastLocalAnnouncement: LastLocalAnnouncementLoop | null = null;
   private ducked: boolean = false;
+  private rideSilenced: boolean = false;
   private bedGain: GainNode | null = null;
   private rumbleGain: GainNode | null = null;
   private lpFilter: BiquadFilterNode | null = null;
@@ -44,6 +45,17 @@ export class AudioEngine {
   private persistentSources: AudioScheduledSourceNode[] = [];
   private persistentNodes: AudioNode[] = [];
   private activeTransients = new Set<{ source: AudioScheduledSourceNode; nodes: readonly AudioNode[] }>();
+
+  /** Cancels any pending AudioParam automation and snaps the parameter to `value` immediately. */
+  private snapParam(param: AudioParam | null | undefined, value: number) {
+    if (!this.ac || !param) return;
+    const now = this.ac.currentTime;
+    if (typeof param.cancelScheduledValues === 'function') {
+      param.cancelScheduledValues(now);
+    }
+    param.setValueAtTime(value, now);
+    param.value = value;
+  }
 
   /** Disconnects transient one-shot Web Audio nodes once their scheduled source finishes. */
   private trackTransient(source: AudioScheduledSourceNode, nodes: readonly AudioNode[]) {
@@ -219,21 +231,87 @@ export class AudioEngine {
   }
 
   /**
-   * Stops transient ride sounds and ducks loops on scene teardown while keeping the unlocked
-   * AudioContext ready for immediate remounts.
+   * Stops transient ride sounds and immediately silences all persistent train ambience buses
+   * (bed hum, rumble, open-air wind, gangway roar, master game bus) while cancelling pending
+   * gain automation. Preserves the shared AudioContext for legitimate remounts without creating
+   * duplicate persistent sources.
    */
   public silenceRide() {
+    this.rideSilenced = true;
     this.stopTape();
     this.stopPaVoice();
     this.stopLastLocalAnnouncement(0);
     this.pauseMusic?.stop();
     this.rideMusic?.setPaused(true);
-    this.setOpenAir(0);
-    this.gangwayWind(0);
+    this.openAirLevel = 0;
+    this.gangwayRoarLevel = 0;
     if (this.evpAudio) {
       this.evpAudio.update({ raised: false, recording: false, meter: 0, lock: null, voice: 0 });
     }
     this.stopTransients();
+    if (this.ac) {
+      const now = this.ac.currentTime;
+      this.snapParam(this.openAirGain?.gain, 0);
+      this.snapParam(this.gangwayRoarGain?.gain, 0);
+      this.snapParam(this.rumbleGain?.gain, 0);
+      this.snapParam(this.bedGain?.gain, 0);
+      this.snapParam(this.masterGain?.gain, 0);
+      if (this.lpFilter && typeof this.lpFilter.frequency.cancelScheduledValues === 'function') {
+        this.lpFilter.frequency.cancelScheduledValues(now);
+      }
+    }
+  }
+
+  /**
+   * Restores persistent ride ambience after teardown/remount or when starting a new ride.
+   * Respects mute (`outGain`), user volume settings (`gameVol`/`musicVol`), and avoids
+   * duplicate source creation.
+   */
+  public restoreRideAmbience(masterLevel: number = 0.85, bedLevel: number = 1.0, rampTime: number = 0.25) {
+    this.rideSilenced = false;
+    this.ducked = false;
+    this.masterVolume = masterLevel;
+    if (!this.ac) return;
+    const now = this.ac.currentTime;
+    this.applyVolumeSettings();
+    if (this.outGain) {
+      if (typeof this.outGain.gain.cancelScheduledValues === 'function') {
+        this.outGain.gain.cancelScheduledValues(now);
+      }
+      this.outGain.gain.setTargetAtTime(this.isMuted ? 0 : 1, now, 0.04);
+    }
+    if (this.masterGain) {
+      if (typeof this.masterGain.gain.cancelScheduledValues === 'function') {
+        this.masterGain.gain.cancelScheduledValues(now);
+      }
+      this.masterGain.gain.setTargetAtTime(masterLevel, now, rampTime);
+    }
+    if (this.bedGain) {
+      if (typeof this.bedGain.gain.cancelScheduledValues === 'function') {
+        this.bedGain.gain.cancelScheduledValues(now);
+      }
+      this.bedGain.gain.setTargetAtTime(bedLevel, now, rampTime);
+    }
+    if (this.rumbleGain) {
+      if (typeof this.rumbleGain.gain.cancelScheduledValues === 'function') {
+        this.rumbleGain.gain.cancelScheduledValues(now);
+      }
+      this.rumbleGain.gain.setTargetAtTime(0.04, now, rampTime);
+    }
+  }
+
+  /** Read-only handle to the final output node for instrumented lifecycle audio measurement. */
+  public getOutputNode(): GainNode | null {
+    return this.outGain;
+  }
+
+  /** Read-only handle to the shared AudioContext for instrumented lifecycle audio measurement. */
+  public getAudioContext(): AudioContext | null {
+    return this.ac;
+  }
+
+  public isRideSilenced(): boolean {
+    return this.rideSilenced;
   }
 
   /** Full audio graph teardown (used in lifecycle tests or explicit shutdown). */
@@ -280,6 +358,7 @@ export class AudioEngine {
     this.whiteBuffer = null;
     this.brownBuffer = null;
     this.ducked = false;
+    this.rideSilenced = false;
     if (ac && typeof ac.close === 'function' && ac.state !== 'closed') {
       ac.close().catch(() => {});
     }
@@ -349,8 +428,13 @@ export class AudioEngine {
   /** Run-level volume of the game bus (e.g. 0.2 on the report screen). Kept while ducked for pause. */
   public setMasterLevel(level: number, rampTime: number = 0.3) {
     this.masterVolume = level;
+    if (level > 0) this.rideSilenced = false;
     if (this.ac && this.masterGain && !this.ducked) {
-      this.masterGain.gain.setTargetAtTime(level, this.ac.currentTime, rampTime);
+      const now = this.ac.currentTime;
+      if (typeof this.masterGain.gain.cancelScheduledValues === 'function') {
+        this.masterGain.gain.cancelScheduledValues(now);
+      }
+      this.masterGain.gain.setTargetAtTime(level, now, rampTime);
     }
   }
 
@@ -436,13 +520,18 @@ export class AudioEngine {
   }
 
   public setBedLevel(level: number, rampTime: number = 0.3) {
+    if (this.rideSilenced && level <= 0.0001) return;
     if (this.ac && this.bedGain) {
-      this.bedGain.gain.setTargetAtTime(level, this.ac.currentTime, rampTime);
+      const now = this.ac.currentTime;
+      if (typeof this.bedGain.gain.cancelScheduledValues === 'function') {
+        this.bedGain.gain.cancelScheduledValues(now);
+      }
+      this.bedGain.gain.setTargetAtTime(level, now, rampTime);
     }
   }
 
   public updateTrainSpeed(speedRatio: number) {
-    if (!this.ac || !this.rumbleGain || !this.lpFilter) return;
+    if (this.rideSilenced || !this.ac || !this.rumbleGain || !this.lpFilter) return;
     const now = this.ac.currentTime;
     const targetRumble = 0.03 + 0.1 * speedRatio;
     const targetLp = 220 + 360 * speedRatio;
@@ -1074,6 +1163,7 @@ export class AudioEngine {
   public setOpenAir(level: number) {
     if (!this.ac || !this.masterGain || !this.whiteBuffer) return;
     level = Math.max(0, Math.min(1, level));
+    if (this.rideSilenced && level > 0) return;
     if (Math.abs(level - this.openAirLevel) < 0.01 && (level === 0) === (this.openAirLevel === 0)) return;
     this.openAirLevel = level;
     if (!this.openAirGain) {
@@ -1174,7 +1264,7 @@ export class AudioEngine {
    * between cars. Uses a lazily allocated persistent bus on `masterGain` (zero per-frame allocs).
    */
   public gangwayWind(intensity: number) {
-    if (!this.ac || !this.rumbleGain || !this.masterGain) return;
+    if ((this.rideSilenced && intensity > 0) || !this.ac || !this.rumbleGain || !this.masterGain) return;
     const clamped = Math.max(0, Math.min(1, intensity));
     const now = this.ac.currentTime;
     const carOffset = this.carEnclosureIndex === 0 ? 35 : this.carEnclosureIndex === 2 ? -25 : 0;

@@ -89,6 +89,10 @@ export interface StopLogRecord {
   stop: number;
   b: boolean;
   name: string;
+  /** Transit line active when this stop was recorded (preserves mixed-route rides). */
+  routeId?: 'G' | 'L' | '7';
+  /** Monotonic ride game time (GT, seconds) when this stop was scored/arrived. */
+  t?: number;
   type?: 'real' | 'haven' | 'false' | string;
   tick?: 'doors' | 'flicker' | null;
   mislead?: boolean;
@@ -188,6 +192,8 @@ export interface RunHistoryRecord {
 
 export interface PolaroidPhoto {
   id: string;
+  /** Owning Story Mode ride report ID (prevents cross-ride print bleed in Service Notebook). */
+  rideId?: string;
   timestamp: number;
   dataUrl: string;
   carIndex: number;

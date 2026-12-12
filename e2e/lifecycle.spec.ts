@@ -140,4 +140,72 @@ test.describe('Wave 1 Milestone A2 — Engine, Scene, Restart, Route & Context R
     expect(recovery.pausedOnLoss).toBe(true);
     expect(recovery.phase).toBe('ride');
   });
+
+  test('A2: Web Audio train ambience drops to silence on unmount and restores cleanly on remount without duplicating sources', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem(
+        'gtrain-settings',
+        JSON.stringify({ fullscreenOnBoard: false, graphicsQuality: 'low', screenEffects: 'reduced', startMuted: false, gameVolume: 1 })
+      );
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: /Board the Train/i }).click();
+    await page.getByTestId('cutscene-skip').click();
+    await expect(page.getByTestId('cutscene-overlay')).toHaveCount(0);
+
+    const run = runner(page);
+    const rmsResult = await run(`
+      const A = window.__A;
+      const ac = A.getAudioContext();
+      const out = A.getOutputNode();
+      if (!ac || !out) return { ready: false };
+      if (ac.state !== 'running') await ac.resume();
+
+      const analyser = ac.createAnalyser();
+      analyser.fftSize = 2048;
+      out.connect(analyser);
+      const buf = new Float32Array(analyser.fftSize);
+      const measureRms = async () => {
+        await sleep(140);
+        analyser.getFloatTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+        return Math.sqrt(sum / buf.length);
+      };
+
+      ride(0);
+      G.update(0.1);
+      const ridingRms = await measureRms();
+      const sourcesBefore = A.persistentSources.length;
+
+      // Unmount while train is moving and wait past prior ramp window
+      window.__mountGame(false);
+      while (window.__G) await sleep(10);
+      await sleep(650);
+      const unmountedRms = await measureRms();
+      const silencedFlag = A.isRideSilenced();
+
+      // Remount and start a fresh ride
+      window.__mountGame(true);
+      while (!window.__G) await sleep(10);
+      window.__G.newGame();
+      window.__G.startRide();
+      window.__G.update(0.1);
+      const remountedRms = await measureRms();
+      const sourcesAfter = A.persistentSources.length;
+      out.disconnect(analyser);
+
+      return { ready: true, ridingRms, unmountedRms, silencedFlag, remountedRms, sourcesBefore, sourcesAfter };
+    `);
+
+    expect(rmsResult.ready).toBe(true);
+    expect(rmsResult.ridingRms).toBeGreaterThan(0.001);
+    expect(rmsResult.silencedFlag).toBe(true);
+    expect(rmsResult.unmountedRms).toBeLessThan(0.0005);
+    expect(rmsResult.remountedRms).toBeGreaterThan(0.001);
+    expect(rmsResult.sourcesAfter).toBe(rmsResult.sourcesBefore);
+  });
 });
+

@@ -9,6 +9,9 @@ import type {
   RideDecisionKind,
   RideDecisionRecord,
   RideReport,
+  RideReportNotebook,
+  RideReportPrintEntry,
+  RideReportTapeEntry,
   RideTimelineEvent,
   RideTimelineKind,
   RideTimelineTone,
@@ -84,12 +87,32 @@ function isValidAnomalyVia(v: unknown): v is 'flag' | 'photo' | 'both' | undefin
   return v === undefined || (isString(v) && VALID_ANOMALY_VIA.has(v));
 }
 
+function isOptionalRouteId(v: unknown): boolean {
+  return v === undefined || (isString(v) && VALID_ROUTE_IDS.has(v));
+}
+
+function isOptionalString(v: unknown): boolean {
+  return v === undefined || isString(v);
+}
+
+function isOptionalNonNegFinite(v: unknown): boolean {
+  return v === undefined || isNonNegativeFinite(v);
+}
+
+function isOptionalNonNegInt(v: unknown): boolean {
+  return v === undefined || (isNonNegativeFinite(v) && Number.isInteger(v));
+}
+
 function isValidRideAnomalyItem(raw: unknown): raw is RideAnomalyItem {
   if (!isPlainObject(raw)) return false;
   return (
     isString(raw.id) &&
     isString(raw.title) &&
     isString(raw.stop) &&
+    isOptionalRouteId(raw.routeId) &&
+    isOptionalString(raw.stationName) &&
+    isOptionalNonNegFinite(raw.t) &&
+    isOptionalNonNegInt(raw.stopIdx) &&
     isString(raw.desc) &&
     isValidAnomalyVia(raw.via)
   );
@@ -123,6 +146,8 @@ function isValidEchoRecord(raw: unknown): boolean {
     isString(raw.carLabel) &&
     VALID_CAR_LABELS.has(raw.carLabel) &&
     isString(raw.stop) &&
+    isOptionalRouteId(raw.routeId) &&
+    isOptionalString(raw.stationName) &&
     isNonNegativeFinite(raw.t)
   );
 }
@@ -143,6 +168,8 @@ function isValidStopLogRecord(raw: unknown): raw is StopLogRecord {
     isFiniteNumber(raw.stop) &&
     isBool(raw.b) &&
     isString(raw.name) &&
+    isOptionalRouteId(raw.routeId) &&
+    isOptionalNonNegFinite(raw.t) &&
     (raw.type === undefined || isString(raw.type)) &&
     (raw.tick === undefined || raw.tick === null || raw.tick === 'doors' || raw.tick === 'flicker') &&
     (raw.mislead === undefined || isBool(raw.mislead)) &&
@@ -172,6 +199,52 @@ function isValidTimelineEvent(raw: unknown): raw is RideTimelineEvent {
     isString(raw.detail) &&
     isString(raw.tone) &&
     VALID_TIMELINE_TONES.has(raw.tone as RideTimelineTone)
+  );
+}
+
+function isValidNotebookPrintEntry(raw: unknown): raw is RideReportPrintEntry {
+  if (!isPlainObject(raw)) return false;
+  return (
+    isNonEmptyString(raw.id) &&
+    isString(raw.routeId) &&
+    VALID_ROUTE_IDS.has(raw.routeId) &&
+    isString(raw.stop) &&
+    isOptionalString(raw.stationName) &&
+    isFiniteNumber(raw.carIndex) &&
+    Number.isInteger(raw.carIndex) &&
+    raw.carIndex >= 0 &&
+    raw.carIndex <= 2 &&
+    isOptionalString(raw.anomalyName) &&
+    isOptionalString(raw.description) &&
+    Array.isArray(raw.caught) &&
+    raw.caught.every(isString) &&
+    isBool(raw.hasAnomalyInFrustum) &&
+    isOptionalNonNegFinite(raw.t)
+  );
+}
+
+function isValidNotebookTapeEntry(raw: unknown): raw is RideReportTapeEntry {
+  if (!isPlainObject(raw)) return false;
+  return (
+    isNonEmptyString(raw.signalId) &&
+    isString(raw.title) &&
+    isString(raw.routeId) &&
+    VALID_ROUTE_IDS.has(raw.routeId) &&
+    isString(raw.stop) &&
+    isOptionalString(raw.stationName) &&
+    isString(raw.freq) &&
+    isString(raw.transcript) &&
+    isNonNegativeFinite(raw.gt)
+  );
+}
+
+function isValidRideReportNotebook(raw: unknown): raw is RideReportNotebook {
+  if (!isPlainObject(raw)) return false;
+  return (
+    Array.isArray(raw.prints) &&
+    raw.prints.every(isValidNotebookPrintEntry) &&
+    Array.isArray(raw.tapes) &&
+    raw.tapes.every(isValidNotebookTapeEntry)
   );
 }
 
@@ -303,6 +376,10 @@ export function isValidRideReport(raw: unknown): raw is RideReport {
     !Array.isArray(raw.timeline) ||
     !raw.timeline.every(isValidTimelineEvent)
   ) {
+    return false;
+  }
+
+  if (raw.notebook !== undefined && !isValidRideReportNotebook(raw.notebook)) {
     return false;
   }
 

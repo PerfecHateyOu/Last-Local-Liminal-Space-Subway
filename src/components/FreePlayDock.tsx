@@ -25,6 +25,7 @@ import type {
   FreePlayPhotoGuide,
   FreePlayWeather,
 } from '../game/freePlayController';
+import { ObservationDeck } from './ObservationDeck';
 
 interface FreePlayDockProps {
   engine: GameEngine;
@@ -102,7 +103,7 @@ export const FreePlayDock: React.FC<FreePlayDockProps> = ({
         <section
           aria-label="Free Play sandbox settings"
           data-testid="free-play-sandbox"
-          className="w-[min(92vw,30rem)] p-3 rounded-xl bg-[#0c0f0d]/95 border border-white/15 shadow-[0_12px_32px_rgba(0,0,0,0.72)] pointer-events-auto text-xs text-cream space-y-2.5"
+          className="w-[min(92vw,30rem)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto overscroll-contain p-3 rounded-xl bg-[#0c0f0d]/95 border border-white/15 shadow-[0_12px_32px_rgba(0,0,0,0.72)] pointer-events-auto text-xs text-cream space-y-2.5"
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
             <span className="font-mono text-3xs font-bold uppercase tracking-[0.14em] text-dim">
@@ -266,6 +267,9 @@ export const FreePlayDock: React.FC<FreePlayDockProps> = ({
               {ctrl.ambientHorrorEnabled ? 'On' : 'Off'}
             </button>
           </div>
+
+          {/* Observation Deck: atmospheric presets, complete scene pin/recall & controls reference */}
+          <ObservationDeck engine={engine} onUpdate={onUpdate} />
         </section>
       )}
 

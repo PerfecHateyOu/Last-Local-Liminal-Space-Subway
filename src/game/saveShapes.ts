@@ -58,6 +58,48 @@ export function hasUnsafeObjectKey(value: unknown, depth = 0): boolean {
 }
 
 /**
+ * Normalizes a single ending archive entry into canonical `{ id, discoveredAt, count }`.
+ *
+ * Count normalization rules:
+ * - Positive safe integer (`1, 2, ...`): preserved verbatim.
+ * - Positive finite non-integer (e.g., `0.5`, `2.7`) or finite value above `MAX_SAFE_INTEGER`:
+ *   repaired to `Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(rawCount)))` so
+ *   repaired records always satisfy the canonical `isPositiveCount` schema (`>= 1` safe integer).
+ * - Explicit zero (`0`), negative (`< 0`), non-finite (`NaN`, `Infinity`), or non-numeric malformed
+ *   values: treated as invalid and rejected (returns `null`) so discoveries are never fabricated.
+ * - Omitted `count` (`undefined`): accepted as `1` only when a valid historical timestamp is present.
+ */
+function normalizeEndingEntry(
+  id: (typeof RIDE_REPORT_ENDING_IDS)[number],
+  entry: unknown,
+  fallbackDate: unknown,
+  now: number
+): EndingsArchive[typeof id] | null {
+  if (!isRecord(entry)) return null;
+  const discoveredAt = entry.discoveredAt ?? entry.first;
+  const hasOwnTimestamp = isTimestamp(discoveredAt);
+  const rawCount = entry.count;
+
+  let normalizedCount: number;
+  if (rawCount === undefined) {
+    // Do not fabricate a discovery from an empty/timestamp-less stub object
+    if (!hasOwnTimestamp) return null;
+    normalizedCount = 1;
+  } else if (isFiniteNum(rawCount) && rawCount > 0) {
+    normalizedCount = Math.max(1, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(rawCount)));
+  } else {
+    // Zero, negative, NaN, Infinity, or non-number count is invalid — never fabricate a discovery
+    return null;
+  }
+
+  return {
+    id,
+    discoveredAt: hasOwnTimestamp ? discoveredAt : isTimestamp(fallbackDate) ? fallbackDate : now,
+    count: normalizedCount,
+  };
+}
+
+/**
  * Normalizes and merges primary (`gtrain-endings`) and legacy (`courtSq_endingsArchive`)
  * ending archives into canonical `{ id, discoveredAt, count }` entries without duplicates.
  */
@@ -66,18 +108,11 @@ export function normalizeEndings(primary: unknown, legacy: unknown, now: number)
   for (const id of RIDE_REPORT_ENDING_IDS) {
     const main = isRecord(primary) && Object.prototype.hasOwnProperty.call(primary, id) ? primary[id] : undefined;
     const old = isRecord(legacy) && Object.prototype.hasOwnProperty.call(legacy, id) ? legacy[id] : undefined;
-    const entry = isRecord(main) ? main : isRecord(old) ? old : undefined;
-    if (!entry) continue;
     const oldDate = isRecord(old) ? (old.discoveredAt ?? old.first) : undefined;
-    const discoveredAt = entry.discoveredAt ?? entry.first;
-    const rawCount = entry.count;
-    const normalizedCount =
-      isFiniteNum(rawCount) && rawCount > 0 ? Math.floor(rawCount) : 1;
-    result[id] = {
-      id,
-      discoveredAt: isTimestamp(discoveredAt) ? discoveredAt : isTimestamp(oldDate) ? oldDate : now,
-      count: normalizedCount,
-    };
+    const normalized =
+      normalizeEndingEntry(id, main, oldDate, now) ?? normalizeEndingEntry(id, old, undefined, now);
+    if (!normalized) continue;
+    result[id] = normalized;
   }
   return result;
 }
