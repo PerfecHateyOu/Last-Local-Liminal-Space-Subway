@@ -10,8 +10,8 @@ import { loadEndingsArchive, ENDING_IDS } from '../game/endings';
 import { useProgressEpoch } from '../settings';
 import { CaseFilesModal } from './CaseFilesModal';
 import { GameEngine } from '../game/gameState';
-import { CHAPTERS } from '../constants';
-import { chapterOrigin } from '../game/practice';
+import { CHAPTERS, SEGS } from '../constants';
+import { chapterOrigin, CHAPTER_START_SEGMENT } from '../game/practice';
 import { BRIEFING_CONTROLS, CONTROLS, how, type InputKind } from '../ui/controls';
 
 /** "SIGNAL DRIFT" → "Signal Drift" */
@@ -191,7 +191,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onFreePlay, o
             </label>
             {startChapter > 1 && (
               <span data-testid="practice-note" className="text-warn">
-                Practice run: no endings, badges, Case Files or tapes are saved.
+                Practice run · {SEGS.length - CHAPTER_START_SEGMENT[startChapter]} segments to the end · no endings, badges, Case Files or tapes are saved.
               </span>
             )}
           </div>

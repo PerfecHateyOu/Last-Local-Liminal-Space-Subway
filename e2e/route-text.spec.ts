@@ -73,12 +73,14 @@ test.describe('Place names follow the route', () => {
     await page.keyboard.press('KeyP');
     await expect(page.locator('[data-testid=pause-line]')).toHaveText('Brooklyn–Queens Crosstown');
     await expect(page.locator('[data-testid=pause-next-stop]')).toContainText('GFlushing Av');
+    await expect(page.getByTestId('pause-next-stop')).toContainText('Myrtle–Willoughby Avs');
     await page.keyboard.press('KeyP');
 
     await game(`window.__RT.setRoute('L');`);
     await page.keyboard.press('KeyP');
     await expect(page.locator('[data-testid=pause-line]')).toHaveText('14th St–Canarsie Express');
     await expect(page.locator('[data-testid=pause-next-stop]')).toContainText('LLorimer St');
+    await expect(page.getByTestId('pause-next-stop')).toContainText('Bedford Av');
     await expect(page.locator('[data-testid=pause-next-stop]')).not.toContainText('Flushing Av');
   });
 

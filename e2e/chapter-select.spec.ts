@@ -34,7 +34,10 @@ test.describe('Chapter select (practice runs)', () => {
       'Chapter III: Operation Skyward, from Nassau Av',
     ]);
     await expect(page.getByTestId('practice-note')).toHaveCount(0);
+    await select.selectOption('3');
+    await expect(page.getByTestId('practice-note')).toContainText('3 segments');
     await select.selectOption('2');
+    await expect(page.getByTestId('practice-note')).toContainText('9 segments');
     await expect(page.getByTestId('practice-note')).toContainText('no endings, badges, Case Files or tapes are saved');
 
     await page.locator('text=/Board the train/i').click();

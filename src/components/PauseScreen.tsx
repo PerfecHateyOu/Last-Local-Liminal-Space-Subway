@@ -22,7 +22,10 @@ interface PauseScreenProps {
 
 export const PauseScreen: React.FC<PauseScreenProps> = ({ engine, onResume, onRestart, onOpenSettings, onMainMenu }) => {
   const route = routeManager.activeRoute;
-  const nextStop = routeManager.getStopName(engine.seg ? engine.seg.stop : 2);
+  const stop = engine.seg?.stop ?? 2;
+  const nextStop = routeManager.getStopName(stop);
+  // Show the published route, including for skipped or repeated segments.
+  const previous = routeManager.getStopName(Math.max(1, stop - 1));
   // The strip shows the line's name without its leading bullet letter.
   const lineName = route.name.replace(/^\S+\s+/, '');
   const full = useFullscreen();
@@ -68,7 +71,7 @@ export const PauseScreen: React.FC<PauseScreenProps> = ({ engine, onResume, onRe
             Train Paused
           </h2>
           <p data-testid="pause-next-stop" className="order-3 short-land:order-2 mt-2 short-land:mt-0 text-sm text-dim">
-            <span className="short-land:hidden">Next approaching station: </span>
+            <span className="short-land:hidden">Line map · {previous} → Next: </span>
             <span className="hidden short-land:inline">Next: </span>
             <span className="text-cream font-bold inline-flex items-center gap-1">
               <span
