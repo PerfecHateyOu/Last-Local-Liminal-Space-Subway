@@ -11,7 +11,7 @@ const openCaseFiles = async (page: import('@playwright/test').Page, tab: RegExp)
 };
 
 test.describe('Case Files keep secrets', () => {
-  test('unreached endings are redacted, locked badges don’t say how to earn them, and the secret one has no name', async ({ page, game }) => {
+  test('unreached endings are redacted, locked badges don’t say how to earn them, and both secret badges have no names', async ({ page, game }) => {
     await game(`localStorage.setItem('gtrain-endings', JSON.stringify({ civilian_extraction: { id: 'civilian_extraction', discoveredAt: 1, count: 1 } }));
       localStorage.setItem('gtrain-achievements', JSON.stringify({ first_anomaly: { unlockedAt: 1 } }));`);
     await page.goto('/');
@@ -26,8 +26,8 @@ test.describe('Case Files keep secrets', () => {
     await expect(files).toContainText('Catch your first anomaly with a flag or Polaroid photo.');
     await expect(files.getByText('Signal Hunter')).toBeVisible();
     await expect(files).not.toContainText('Record at least 3 distinct radio signals');
-    await expect(files.getByText('Not yet earned.')).toHaveCount(7);
-    await expect(files.getByText('???', { exact: true })).toHaveCount(1);
+    await expect(files.getByText('Not yet earned.')).toHaveCount(15);
+    await expect(files.getByText('???', { exact: true })).toHaveCount(2);
   });
 });
 
