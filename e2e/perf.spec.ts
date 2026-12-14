@@ -19,12 +19,12 @@ test.describe('rendering budget', () => {
       const lit = cb.lightPool.every((l) => l.intensity > 0);
       const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       G.flickerUntil = G.GT + 5; advance(0.1); await frames();
-      const off = cb.carLights.every((l) => l.intensity === 0) && cb.lightPool.every((l) => l.intensity === 0);
+      const steady = cb.carLights.every((l) => l.intensity > 0) && cb.lightPool.every((l) => l.intensity > 0);
       G.flickerUntil = 0; advance(0.1); await sleep(300); await frames();
       const back = cb.lightPool.every((l) => Math.abs(l.intensity - cb.carLights[0].intensity) < 1e-6);
-      return { nearest, pooled, lit, off, back, virtualRendered: cb.carLights.some((l) => l.visible) };`);
+      return { nearest, pooled, lit, steady, back, virtualRendered: cb.carLights.some((l) => l.visible) };`);
     expect(r.pooled).toEqual(r.nearest);
-    expect(r).toMatchObject({ lit: true, off: true, back: true, virtualRendered: false });
+    expect(r).toMatchObject({ lit: true, steady: true, back: true, virtualRendered: false });
   });
 
   test('walking into the next car hands the pool to that car’s lights', async ({ game }) => {

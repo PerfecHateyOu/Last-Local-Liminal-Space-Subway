@@ -203,7 +203,7 @@ export class GameEngine {
   public passAt: number | null = null;
   /**
    * Seconds into this stretch when a third-rail gap makes one ceiling tube flicker, or null.
-   * One tube only, never the whole car (that's the False Stop flicker tick, doc 2.4 / 4.4).
+   * One tube only, never the whole car.
    */
   public tubeFlickerAt: number | null = null;
   /** The tube flickering now: its index in carBuilder.lightSegs and until when (game time). */
@@ -2208,7 +2208,10 @@ export class GameEngine {
       return;
     }
 
+    // A short cue can expire between HUD samples, including during stepped updates.
+    const captionWasVisible = this.doorTickCaption;
     this.GT += dt;
+    if (captionWasVisible && !this.doorTickCaption) this.notifyUI();
     this.runSched();
     this.updateMusic(dt);
 
@@ -3224,27 +3227,31 @@ export class GameEngine {
     });
   }
 
+  /** Keep the tell readable without flashing or replacing the arrival chime caption. */
+  public get doorTickCaption(): boolean {
+    return this.flickerUntil >= 0 && this.GT < this.flickerUntil + 2 && settings.effectsReduced();
+  }
+
   private applyLighting() {
     const cb = this.carBuilder;
-    const off = this.GT < this.flickerUntil;
-    const k = off ? 0 : this.dim;
+    const doorTick = this.GT < this.flickerUntil && !settings.effectsReduced();
+    const k = this.dim;
     const mood = this.freePlay ? FREE_PLAY_LIGHTING_PROFILES[this.freePlayCtrl.lighting] : FREE_PLAY_LIGHTING_PROFILES.midnight;
 
     cb.carLights.forEach((l) => {
       l.intensity = 0.55 * k * (1 - this.tier * 0.08) * mood.carIntensity;
       l.color.setHex(mood.carTintHex);
     });
-    cb.hemiLight.intensity = off ? 0.05 : 0.65 * (0.55 + 0.45 * k) * (1 - this.tier * 0.07) * mood.hemiIntensity;
+    cb.hemiLight.intensity = 0.65 * (0.55 + 0.45 * k) * (1 - this.tier * 0.07) * mood.hemiIntensity;
     const tube = this.tubeFlicker && this.GT < this.tubeFlicker.until ? this.tubeFlicker.i : -1;
     const ambientTube = this.ambientHorror.stutterTubeIndex;
     cb.lightSegs.forEach(
-      (l, i) => (l.m.visible = !off && i !== tube && i !== ambientTube && !(this.GT < (this.bulbOut[i] ?? -1))),
+      (l, i) => (l.m.visible = !(doorTick && l.doorTube) && i !== tube && i !== ambientTube && !(this.GT < (this.bulbOut[i] ?? -1))),
     );
   }
 
   /**
-   * Nightmare: single ceiling tubes drop out for a moment, mid-ride only. Never the whole car
-   * (that's the False Stop tick), never near departure or on the approach, and not with
+   * Nightmare: single ceiling tubes drop out for a moment, mid-ride only. Never near departure or on the approach, and not with
    * Screen effects: Reduced.
    */
   private updateBulbs(dt: number) {

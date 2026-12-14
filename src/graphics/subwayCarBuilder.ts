@@ -54,6 +54,7 @@ export interface RouteMapObject {
 }
 
 export interface LightSegObject {
+  doorTube?: boolean;
   m: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
   tid: string;
@@ -374,7 +375,9 @@ export class SubwayCarBuilder {
     const LIGHT_ON = SubwayCarBuilder.LIGHT_ON;
     astra.tubes.forEach((t, i) => {
       t.mat.color.set(LIGHT_ON);
-      const ls: LightSegObject = { m: t.mesh, mat: t.mat, tid: `light:${i}` };
+      // The platform wall is -Z after the Astra axis remap. Match the four door openings once.
+      const doorTube = t.mesh.position.z < 0 && ASTRA_DOOR_X.some(x => Math.abs(x - t.x) < 0.74);
+      const ls: LightSegObject = { m: t.mesh, mat: t.mat, tid: `light:${i}`, doorTube };
       this.lightSegs.push(ls);
       this.registerTarget(t.mesh, ls.tid, 'a ceiling light');
     });

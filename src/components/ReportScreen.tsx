@@ -84,7 +84,7 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
           ? 'The tell: the doors opened early, and the announcement lied.'
           : 'The tell: the doors opened early, with no announcement.'
         : r.tick === 'flicker'
-        ? 'The tell: the lights flickered as you pulled in.'
+        ? 'The tell: the lights above the doors blinked as you pulled in.'
         : '';
     if (r.mislead) t += ' Mom said it was your transfer. She was wrong. The doors weren\u2019t.';
     if (r.bait) t += ' Mom said "This is us." She was wrong. The lights weren\u2019t.';
@@ -151,7 +151,7 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
                           G.endingVignette.nextBeat();
                           setVignetteBeat((prev) => Math.min(vignetteSpec.beats.length - 1, prev + 1));
                         }}
-                        className="px-2 py-0.5 rounded bg-paper-ink/10 hover:bg-paper-ink/20 font-mono text-4xs font-bold text-paper-ink uppercase"
+                        className="tap min-w-[46px] min-h-[46px] shrink-0 px-2 py-0.5 rounded bg-paper-ink/10 hover:bg-paper-ink/20 font-mono text-4xs font-bold text-paper-ink uppercase"
                       >
                         Next
                       </button>
@@ -162,7 +162,7 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
                         G.endingVignette.skip();
                         setVignetteBeat(vignetteSpec.beats.length - 1);
                       }}
-                      className="px-2 py-0.5 rounded bg-paper-ink/10 hover:bg-paper-ink/20 font-mono text-4xs font-bold text-paper-dim uppercase"
+                      className="tap min-w-[46px] min-h-[46px] shrink-0 px-2 py-0.5 rounded bg-paper-ink/10 hover:bg-paper-ink/20 font-mono text-4xs font-bold text-paper-dim uppercase"
                     >
                       Skip
                     </button>

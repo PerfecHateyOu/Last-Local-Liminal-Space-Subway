@@ -76,6 +76,38 @@ test.describe('Wave 1 Milestone D — Equivalent Visual Audio Cues & Reduced Eff
     expect(trialRes.text.toLowerCase()).not.toMatch(/left|right|middle|correct|door/);
   });
 
+  test('6b blinks the four door tubes in Full and shows a temporary steady caption in Reduced', async ({ game, page }) => {
+    const state = await game(`
+      window.__S.set({ screenEffects: 'full', visualAudioCues: false });
+      ride(5);
+      const tubes = G.carBuilder.lightSegs;
+      const read = () => {
+        G.applyLighting();
+        return tubes.filter(l => l.doorTube && !l.m.visible).length;
+      };
+      const before = read();
+      G.arrive();
+      const blink = read();
+      const lit = G.carBuilder.carLights.every(l => l.intensity > 0);
+      advance(0.2);
+      const after = read();
+
+      window.__S.set({ screenEffects: 'reduced' });
+      ride(5);
+      G.arrive();
+      const reduced = read();
+      // Isolate caption expiry from the later chime and door-choice notifications.
+      G.Q = [];
+      return { before, blink, lit, after, reduced };
+    `);
+    expect(state).toEqual({ before: 0, blink: 4, lit: true, after: 0, reduced: 0 });
+    const caption = page.getByTestId('door-tick-caption');
+    await expect(caption).toBeVisible();
+    await expect(caption).toHaveText('[Door lights blink once]');
+    await game(`advance(2.2);`);
+    await expect(caption).toHaveCount(0);
+  });
+
   test('D3: reduced motion/flashing suppresses glitches while keeping gameplay tells; subtitles, contrast, and shortcuts behave properly', async ({
     page,
     game,
@@ -93,19 +125,12 @@ test.describe('Wave 1 Milestone D — Equivalent Visual Audio Cues & Reduced Eff
       toTier(5, 3);
       G.triggerGlitch('decoy');
       G.setSub('<b>Mom:</b> Stay right there.', 5);
-      // Verify false-stop flicker gameplay tell still executes under reduced effects
-      G.flickerUntil = G.GT + 0.16;
-      G.applyLighting();
-      const darkDuringDoorTick = G.carBuilder.carLights.every((l) => l.intensity === 0);
-      G.flickerUntil = -1;
-      G.applyLighting();
       return {
         effectsAttr: document.documentElement.getAttribute('data-effects'),
         contrastAttr: document.documentElement.getAttribute('data-contrast'),
         uiScale: document.documentElement.style.getPropertyValue('--ui-scale'),
         effectiveShake: window.__S.effectiveShakeScale(),
         effectiveBob: window.__S.effectiveBobScale(),
-        darkDuringDoorTick,
       };
     `);
     expect(effectsCheck).toEqual({
@@ -114,7 +139,6 @@ test.describe('Wave 1 Milestone D — Equivalent Visual Audio Cues & Reduced Eff
       uiScale: '1.2',
       effectiveShake: 0,
       effectiveBob: 0,
-      darkDuringDoorTick: true,
     });
     const sub = page.getByTestId('hud-subtitle');
     await expect(sub).toBeVisible();
