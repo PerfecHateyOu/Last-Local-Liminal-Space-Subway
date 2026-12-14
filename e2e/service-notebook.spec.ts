@@ -169,9 +169,12 @@ test.describe('Wave 2 Milestone E — Service Notebook (Cross-Route, Ride Owners
     await expect(lStop6).toBeVisible();
     await expect(lStop6b).toBeVisible();
 
-    // Keyboard-expand G Stop 2 and confirm G-line Polaroid + Echo + Observation are present
+    // Keyboard-toggle G Stop 2 (populated stops start open) and confirm G-line Polaroid + Echo + Observation are present
     const gSummary = gStop2.locator('summary');
+    await expect(gStop2.getByTestId(`notebook-print-${ids.gPhotoId}`)).toBeVisible();
     await gSummary.focus();
+    await page.keyboard.press('Enter');
+    await expect(gStop2.getByTestId(`notebook-print-${ids.gPhotoId}`)).toBeHidden();
     await page.keyboard.press('Enter');
     await expect(gStop2.getByTestId(`notebook-print-${ids.gPhotoId}`)).toBeVisible();
     await expect(gStop2).toContainText('Fulton St');
@@ -180,13 +183,12 @@ test.describe('Wave 2 Milestone E — Service Notebook (Cross-Route, Ride Owners
     const thumbSrc = await gStop2.getByTestId(`notebook-print-${ids.gPhotoId}`).locator('img').getAttribute('src');
     expect(thumbSrc || '').toMatch(/^data:image\/jpeg;base64,/);
 
-    // Expand L Stop 6: prior-ride print must NOT leak in
+    // Expand L Stop 6 (empty stops start collapsed): prior-ride print must NOT leak in
     await lStop6.locator('summary').click();
     await expect(lStop6).toContainText('No evidence recorded at this stop.');
     await expect(dlg.getByTestId('notebook-print-prior_ride_print')).toHaveCount(0);
 
-    // Expand L Stop 6b: L-line print + EVP tape present, Free Play print excluded
-    await lStop6b.locator('summary').click();
+    // L Stop 6b (populated stops start open): L-line print + EVP tape present, Free Play print excluded
     await expect(lStop6b.getByTestId(`notebook-print-${ids.lPhotoId}`)).toBeVisible();
     await expect(lStop6b).toContainText('Dispatch, track 2');
     await expect(dlg.getByTestId('notebook-print-freeplay_print')).toHaveCount(0);
@@ -211,7 +213,6 @@ test.describe('Wave 2 Milestone E — Service Notebook (Cross-Route, Ride Owners
 
     const cfNotebook = page.getByRole('dialog', { name: /Service Notebook/i });
     await expect(cfNotebook).toBeVisible();
-    await cfNotebook.getByTestId('notebook-stop-G-2').locator('summary').click();
     await expect(cfNotebook.getByTestId(`notebook-print-${ids.gPhotoId}`)).toBeVisible();
     await expect(cfNotebook.getByTestId('notebook-stop-L-6')).toBeVisible();
     await expect(cfNotebook.getByTestId('notebook-stop-L-6b')).toBeVisible();
