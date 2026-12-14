@@ -88,7 +88,7 @@ export function newTrialRound(G: GameEngine) {
         ? labels.map((t, i) => ({ txt: t, val: i }))
         : [{ txt: labels[0], val: 0 }, { txt: labels[1], val: 2 }];
 
-    const win = d === 0 ? Infinity : Math.max(7, 14 - d * 2);
+    const win = G.hollow || d === 0 ? Infinity : Math.max(7, 14 - d * 2);
     G.presentChoice({
       items,
       window: win,
