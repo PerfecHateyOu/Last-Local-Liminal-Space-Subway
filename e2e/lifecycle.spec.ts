@@ -157,7 +157,6 @@ test.describe('Wave 1 Milestone A2 — Engine, Scene, Restart, Route & Context R
 
     const run = runner(page);
     const rmsResult = await run(`
-      const A = window.__A;
       const ac = A.getAudioContext();
       const out = A.getOutputNode();
       if (!ac || !out) return { ready: false };
@@ -191,7 +190,7 @@ test.describe('Wave 1 Milestone A2 — Engine, Scene, Restart, Route & Context R
       window.__mountGame(true);
       while (!window.__G) await sleep(10);
       window.__G.newGame();
-      window.__G.startRide();
+      window.__G.startSegment(0);
       window.__G.update(0.1);
       const remountedRms = await measureRms();
       const sourcesAfter = A.persistentSources.length;

@@ -202,7 +202,7 @@ test('A3: fractional legacy ending count (0.5) migrates to 1 and round-trips thr
     buffer: exportedBuffer,
   });
 
-  await expect(page.getByText(/Backup imported/i)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/Imported \d+ saved record/i)).toBeVisible({ timeout: 15_000 });
   const roundTripped = await page.evaluate(() => JSON.parse(localStorage.getItem('gtrain-endings') || '{}'));
   expect(roundTripped).toEqual({
     civilian_extraction: { id: 'civilian_extraction', discoveredAt: 1700000100000, count: 1 },
