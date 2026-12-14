@@ -50,7 +50,7 @@ export interface ChoiceState {
 
 export interface AnomalyDef {
   tier: number;
-  make: () => {
+  make: (forceHollow?: boolean) => {
     tids: string[];
     obj: THREE.Object3D | null;
     desc: string;

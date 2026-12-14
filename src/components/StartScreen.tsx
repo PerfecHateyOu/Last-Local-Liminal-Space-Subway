@@ -42,6 +42,7 @@ interface StartScreenProps {
   onStart: (nightmare: boolean, startChapter: number) => void;
   onResumeCheckpoint?: (cp: CampaignCheckpoint) => void;
   onFreePlay: () => void;
+  onExcerpt?: () => void;
   onOpenSettings: () => void;
   /** Replay the practice stretch (it runs by itself before the first ride). */
   onPractice?: () => void;
@@ -53,11 +54,13 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   onStart,
   onResumeCheckpoint,
   onFreePlay,
+  onExcerpt,
   onOpenSettings,
   onPractice,
   isTouch,
   engine,
 }) => {
+  const preview = import.meta.env.VITE_HOLLOW_PREVIEW === '1' || new URLSearchParams(window.location.search).get('slice') === 'hollow';
   const input: InputKind = isTouch ? 'touch' : 'keyboard';
   const [nightmare, setNightmare] = React.useState(false);
   // Chapter II and III are practice runs (nothing is saved); kept from the last ride's choice.
@@ -169,6 +172,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({
             </div>
           )}
 
+          {onExcerpt && preview && (
+            <button onClick={onExcerpt} className="rounded border border-g-line bg-g-line/15 px-4 py-3 text-cream font-bold" data-testid="hollow-start">
+              Bedford to Flushing Av · Practice excerpt
+            </button>
+          )}
           <button
             onClick={() => onStart(nightmareUnlocked && nightmare, nightmareUnlocked ? startChapter : 1)}
             className="px-6 py-3.5 rounded bg-g-line hover:bg-g-line-hi text-g-line-ink font-extrabold text-base sm:text-lg tracking-wide transition-all shadow-lg active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream flex items-center justify-center gap-2"

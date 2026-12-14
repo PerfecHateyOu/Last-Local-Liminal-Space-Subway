@@ -702,6 +702,10 @@ export default function App() {
   // The route selector (L, or the HUD's route buttons). The ride keeps going behind it, so the
   // mouse is freed to click a line without pausing, and held keys are let go.
   const openRouteSelector = useCallback(() => {
+    if (engineRef.current?.hollow) {
+      engineRef.current.setHint('This excerpt follows the G to Flushing Av.', 2.5);
+      return;
+    }
     releaseHeldKeys();
     pointerLock.unlock({ quiet: true });
     setRouteSelectorOpen(true);
@@ -1105,7 +1109,7 @@ export default function App() {
     };
   }, [triggerUpdate, pauseGame, resumeGame, releaseHeldKeys, openRouteSelector, togglePaBoard]);
 
-  const handleStartGame = (nightmare = false, startChapter = 1, freePlay = false) => {
+  const handleStartGame = (nightmare = false, startChapter = 1, freePlay = false, hollow = false) => {
     const { startMuted } = settings.get();
     // Inside the click, as browsers require: go full screen for the ride.
     if (settings.get().fullscreenOnBoard) enterFullscreen();
@@ -1124,7 +1128,7 @@ export default function App() {
       G.startChapter = startChapter; // likewise; Chapter II and III are practice runs
       // The first ride starts with the practice stretch (skippable); after that, straight in.
       if (!freePlay && !tutorialSeen() && startChapter === 1 && !nightmare) G.startTutorial();
-      else G.startIntro();
+      else G.startIntro({ hollow: hollow || undefined });
       triggerUpdate();
     }
   };
@@ -1207,7 +1211,7 @@ export default function App() {
     const G = engineRef.current;
     if (!G) return;
     audioEngine.exitPause();
-    G.startIntro(); // resets all run state and unpauses
+    G.startIntro({ hollow: G.hollow ? true : undefined }); // resets all run state and unpauses
     audioEngine.wake();
     requestLock();
     triggerUpdate();
@@ -1380,6 +1384,7 @@ export default function App() {
       {phase === 'menu' && (
         <StartScreen
           onStart={handleStartGame}
+          onExcerpt={() => handleStartGame(false, 2, false, true)}
           onResumeCheckpoint={handleResumeCheckpoint}
           onPractice={handleStartTutorial}
           onFreePlay={() => handleStartGame(false, 1, true)}
