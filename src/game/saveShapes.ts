@@ -257,6 +257,44 @@ export function isValidSavePayload(key: string, value: unknown): boolean {
           isPositiveCount(v.count) &&
           (v.id === undefined || isString(v.id))
       );
+    case 'gtrain-passengers':
+      return isValidArchive(
+        value,
+        (v) =>
+          isTimestamp(v.firstSeen) &&
+          isPositiveCount(v.ridesSeen) &&
+          (v.missableWitnessed === undefined || isBool(v.missableWitnessed))
+      );
+    case 'gtrain-campaign-checkpoint':
+      return (
+        isRecord(value) &&
+        (value.chapter === 2 || value.chapter === 3) &&
+        isFiniteNum(value.segIdx) &&
+        Number.isInteger(value.segIdx) &&
+        value.segIdx >= 0 &&
+        value.segIdx <= 12 &&
+        isRouteId(value.routeId) &&
+        isBool(value.nightmare) &&
+        isFiniteNum(value.rideSeed) &&
+        isString(value.rideId) &&
+        value.rideId.length > 0 &&
+        isFiniteNum(value.san) &&
+        value.san >= 0 &&
+        value.san <= 100 &&
+        isFiniteNum(value.sus) &&
+        value.sus >= 0 &&
+        value.sus <= 100 &&
+        isFiniteNum(value.peak) &&
+        value.peak >= 0 &&
+        value.peak <= 100 &&
+        isCounter(value.interventions) &&
+        isRecord(value.acc) &&
+        [value.acc.correct, value.acc.fp, value.acc.miss].every(isCounter) &&
+        Array.isArray(value.trials) &&
+        isString(value.stationLabel) &&
+        value.stationLabel.length > 0 &&
+        isTimestamp(value.savedAt)
+      );
     default:
       return false;
   }

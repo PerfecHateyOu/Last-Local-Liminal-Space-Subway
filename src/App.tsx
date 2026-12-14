@@ -16,10 +16,12 @@ import { pointerLock } from './input/pointerLock';
 import { syncPaSeen } from './ui/paBoardModel';
 import { KeyLook, limitYaw } from './input/keyLook';
 import { matchesAction } from './input/keyBindings';
+import { gamepadController } from './input/gamepadController';
 import { evp } from './game/evpManager';
 import { passengerBehavior } from './game/passengerBehavior';
 import { enterFullscreen, isFullscreen, leftFullscreenOnRequest, onFullscreenChange } from './ui/fullscreen';
 import { resolveEnding, ENDINGS } from './game/endings';
+import type { CampaignCheckpoint } from './game/campaignCheckpoints';
 import { shakeCoverScale, SHAKE_BLEED_PX } from './graphics/shakeCover';
 import { haptics } from './game/haptics';
 import { GlitchPass } from './graphics/glitchPass';
@@ -421,7 +423,71 @@ export default function App() {
 
       if (!engine.paused) {
         if (engine.phase !== 'menu' && engine.phase !== 'end' && !engine.cutsceneActive) {
-          keyLookRef.current.apply(engine, dt, settings.get().lookSensitivity);
+          const curSettings = settings.get();
+          keyLookRef.current.apply(engine, dt, curSettings.lookSensitivity);
+
+          // Web Gamepad API polling (zero-allocation; preserves keyboard input when no stick is moved)
+          const gp = gamepadController.poll(dt, {
+            sensitivity: curSettings.lookSensitivity,
+            invertY: curSettings.invertY,
+            choiceActive: !!engine.choice,
+            evpRaised: evp.raised,
+          });
+          if (gp.connected) {
+            if (gp.pausePressed) {
+              pauseGame();
+            } else {
+              if (gp.lookYaw !== 0 || gp.lookPitch !== 0) {
+                engine.ty = limitYaw(engine.phase, engine.ty + gp.lookYaw);
+                engine.tp = Math.max(-1.1, Math.min(1.1, engine.tp + gp.lookPitch));
+              }
+              if (Math.abs(gp.moveFwd) > 0.01 || Math.abs(gp.moveRight) > 0.01) {
+                engine.setMoveInput(gp.moveFwd, gp.moveRight);
+              } else if (
+                !keysDownRef.current.w &&
+                !keysDownRef.current.s &&
+                !keysDownRef.current.a &&
+                !keysDownRef.current.d
+              ) {
+                engine.setMoveInput(0, 0);
+              }
+              if (gp.choicePick >= 0 && engine.choice && gp.choicePick < engine.choice.items.length) {
+                engine.pickChoiceIndex(engine.choice.keyMap[gp.choicePick]);
+                triggerUpdate();
+              } else {
+                if (gp.flagJustPressed && !engine.freePlay) {
+                  engine.flagHeld = true;
+                  triggerUpdate();
+                } else if (gp.flagJustReleased) {
+                  engine.flagHeld = false;
+                  triggerUpdate();
+                }
+                if (gp.interactPressed) {
+                  if (engine.activeEcho) engine.closeEcho();
+                  else if (engine.echoInView) engine.interactEcho();
+                  else if (engine.nearGangwayDoor || engine.gazeTid?.startsWith('gangway:')) engine.interactGangwayDoor();
+                  else engine.interactSeat();
+                  triggerUpdate();
+                }
+                if (gp.cameraTogglePressed) {
+                  engine.toggleCamera();
+                  triggerUpdate();
+                }
+                if (gp.shutterPressed && polaroidManager.isViewfinderOpen) {
+                  engine.takePolaroidPhoto();
+                  triggerUpdate();
+                }
+                if (gp.evpTogglePressed) {
+                  engine.toggleRecorder();
+                  triggerUpdate();
+                }
+                if (gp.tuneDelta !== 0 && evp.raised) {
+                  evp.tune(gp.tuneDelta);
+                  triggerUpdate();
+                }
+              }
+            }
+          }
         }
         engine.update(dt);
       }
@@ -1062,6 +1128,21 @@ export default function App() {
     }
   };
 
+  /** Resume an on-record Act II or Act III campaign checkpoint from the Start Screen. */
+  const handleResumeCheckpoint = (cp: CampaignCheckpoint) => {
+    const { startMuted } = settings.get();
+    if (settings.get().fullscreenOnBoard) enterFullscreen();
+    audioEngine.init(startMuted);
+    audioEngine.wake();
+    setIsMuted(startMuted);
+    const G = engineRef.current;
+    if (G) {
+      G.debug = settings.get().debugOverlay;
+      G.resumeFromCheckpoint(cp);
+      triggerUpdate();
+    }
+  };
+
   /** The title screen's "Practice stretch": the lesson again, then a normal ride. */
   const handleStartTutorial = () => {
     const { startMuted } = settings.get();
@@ -1298,6 +1379,7 @@ export default function App() {
       {phase === 'menu' && (
         <StartScreen
           onStart={handleStartGame}
+          onResumeCheckpoint={handleResumeCheckpoint}
           onPractice={handleStartTutorial}
           onFreePlay={() => handleStartGame(false, 1, true)}
           onOpenSettings={() => setSettingsOpen(true)}

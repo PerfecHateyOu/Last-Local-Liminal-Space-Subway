@@ -1,8 +1,9 @@
 /**
- * Investigation Achievements & Career Milestones (Operation Skyward Phase 4)
- * Persisted in localStorage and displayed in the Case Files dossier.
+ * Investigation Achievements & Career Milestones (16 Achievements)
+ * Persisted in localStorage (`gtrain-achievements`) and displayed in Case Files.
+ * Localized via src/i18n/en.json.
  */
-
+import { t } from '../i18n';
 import { offRecord } from './practice';
 import { safeReadJson, safeWriteJson } from './saveManager';
 
@@ -14,76 +15,63 @@ export type AchievementId =
   | 'iron_composure'
   | 'trestle_cross'
   | 'loop_breaker'
-  | 'master_archivist';
+  | 'master_archivist'
+  | 'echo_collector'
+  | 'restraint_iron'
+  | 'nightmare_survivor'
+  | 'zero_false_flags'
+  | 'all_lines_rider'
+  | 'full_manifest'
+  | 'no_traps'
+  | 'all_endings';
 
 export interface AchievementDef {
   id: AchievementId;
-  title: string;
+  readonly title: string;
   category: 'observation' | 'signals' | 'composure' | 'survival';
-  description: string;
+  readonly description: string;
   badge: string;
   /** Named after something the game keeps hidden (the secret ending): no name until earned. */
   secret?: boolean;
 }
 
+function makeAchievement(
+  id: AchievementId,
+  category: AchievementDef['category'],
+  badge: string,
+  secret?: boolean
+): AchievementDef {
+  return {
+    id,
+    category,
+    badge,
+    secret,
+    get title() {
+      return t(`achievements.${id}.title`);
+    },
+    get description() {
+      return t(`achievements.${id}.description`);
+    },
+  };
+}
+
 export const ACHIEVEMENTS: Record<AchievementId, AchievementDef> = {
-  first_anomaly: {
-    id: 'first_anomaly',
-    title: 'First Contact',
-    category: 'observation',
-    description: 'Catch your first anomaly with a flag or Polaroid photo.',
-    badge: 'FLAG',
-  },
-  photo_evidence: {
-    id: 'photo_evidence',
-    title: 'Silver Halide Evidence',
-    category: 'observation',
-    description: 'Successfully photograph an active car anomaly with the Polaroid 600.',
-    badge: 'PHOTO',
-  },
-  tuning_pro: {
-    id: 'tuning_pro',
-    title: 'Signal Hunter',
-    category: 'signals',
-    description: 'Record at least 3 distinct radio signals on the microcassette recorder.',
-    badge: 'EVP',
-  },
-  broadcaster_lore: {
-    id: 'broadcaster_lore',
-    title: 'Phantom Broadcaster',
-    category: 'signals',
-    description: 'Discover and record a secret station broadcaster frequency.',
-    badge: 'RADIO',
-  },
-  iron_composure: {
-    id: 'iron_composure',
-    title: 'The Unbroken Mask',
-    category: 'composure',
-    description: 'Complete a full ride with 0 peak suspicion from your parents.',
-    badge: 'MASK',
-    secret: true,
-  },
-  trestle_cross: {
-    id: 'trestle_cross',
-    title: 'Night Watch',
-    category: 'survival',
-    description: 'Witness the Newtown Creek trestle crossing into the night sky.',
-    badge: 'VISTA',
-  },
-  loop_breaker: {
-    id: 'loop_breaker',
-    title: 'Loop Breaker',
-    category: 'survival',
-    description: 'Unlock any alternative escape ending beyond standard Civilian Extraction.',
-    badge: 'ESCAPE',
-  },
-  master_archivist: {
-    id: 'master_archivist',
-    title: 'Chief Archivist',
-    category: 'observation',
-    description: 'Catalog and document at least 6 distinct anomaly types in your case files.',
-    badge: 'DOSSIER',
-  },
+  first_anomaly: makeAchievement('first_anomaly', 'observation', 'FLAG'),
+  photo_evidence: makeAchievement('photo_evidence', 'observation', 'PHOTO'),
+  tuning_pro: makeAchievement('tuning_pro', 'signals', 'EVP'),
+  broadcaster_lore: makeAchievement('broadcaster_lore', 'signals', 'RADIO'),
+  iron_composure: makeAchievement('iron_composure', 'composure', 'MASK', true),
+  trestle_cross: makeAchievement('trestle_cross', 'survival', 'VISTA'),
+  loop_breaker: makeAchievement('loop_breaker', 'survival', 'ESCAPE'),
+  master_archivist: makeAchievement('master_archivist', 'observation', 'DOSSIER'),
+  echo_collector: makeAchievement('echo_collector', 'observation', 'ECHO'),
+  restraint_iron: makeAchievement('restraint_iron', 'composure', 'HOLD'),
+  nightmare_survivor: makeAchievement('nightmare_survivor', 'survival', '11:47'),
+  zero_false_flags: makeAchievement('zero_false_flags', 'observation', 'SHARP'),
+  all_lines_rider: makeAchievement('all_lines_rider', 'signals', 'GL7'),
+  full_manifest: makeAchievement('full_manifest', 'observation', 'CAST'),
+  no_traps: makeAchievement('no_traps', 'survival', 'DOORS'),
+  all_endings: makeAchievement('all_endings', 'survival', 'FINALE', true),
 };
 
 export const ACHIEVEMENT_IDS = Object.keys(ACHIEVEMENTS) as AchievementId[];

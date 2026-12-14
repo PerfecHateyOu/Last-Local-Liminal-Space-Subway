@@ -615,25 +615,129 @@ export class AudioEngine {
   }
 
   /**
-   * Subtle stereo-panned distant knock on a cab partition or metal bulkhead (Cars A & C ambience).
+   * Synchronize Web Audio AudioListener pose to the player's 3D camera.
+   * Allocation-free; gracefully handles both modern AudioParam listeners and
+   * legacy/mocked contexts without throwing.
    */
-  public bulkheadKnock(pan: number = 0) {
+  public updateListener(x: number, y: number, z: number, yaw: number, pitch: number): void {
+    const listener = this.ac?.listener;
+    if (!listener) return;
+    const fx = -Math.sin(yaw) * Math.cos(pitch);
+    const fy = Math.sin(pitch);
+    const fz = -Math.cos(yaw) * Math.cos(pitch);
+    const now = this.ac!.currentTime;
+    try {
+      if (listener.positionX && typeof listener.positionX.setValueAtTime === 'function') {
+        listener.positionX.setValueAtTime(x, now);
+        listener.positionY.setValueAtTime(y, now);
+        listener.positionZ.setValueAtTime(z, now);
+      } else if (typeof listener.setPosition === 'function') {
+        listener.setPosition(x, y, z);
+      }
+      if (listener.forwardX && typeof listener.forwardX.setValueAtTime === 'function') {
+        listener.forwardX.setValueAtTime(fx, now);
+        listener.forwardY.setValueAtTime(fy, now);
+        listener.forwardZ.setValueAtTime(fz, now);
+        listener.upX.setValueAtTime(0, now);
+        listener.upY.setValueAtTime(1, now);
+        listener.upZ.setValueAtTime(0, now);
+      } else if (typeof listener.setOrientation === 'function') {
+        listener.setOrientation(fx, fy, fz, 0, 1, 0);
+      }
+    } catch {
+      /* ignore browser listener quirks */
+    }
+  }
+
+  /**
+   * Build a 3D HRTF PannerNode for world-positioned sound sources, falling back
+   * cleanly to StereoPannerNode when createPanner is unavailable or only a stereo pan is supplied.
+   */
+  public createSpatialNode(
+    pos?: { x: number; y: number; z: number },
+    fallbackPan?: number
+  ): AudioNode | null {
+    if (!this.ac) return null;
+    if (pos && typeof this.ac.createPanner === 'function') {
+      const panner = this.ac.createPanner();
+      panner.panningModel = 'HRTF';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 1.4;
+      panner.maxDistance = 32;
+      panner.rolloffFactor = 1.1;
+      const now = this.ac.currentTime;
+      if (panner.positionX && typeof panner.positionX.setValueAtTime === 'function') {
+        panner.positionX.setValueAtTime(pos.x, now);
+        panner.positionY.setValueAtTime(pos.y, now);
+        panner.positionZ.setValueAtTime(pos.z, now);
+      } else if (typeof panner.setPosition === 'function') {
+        panner.setPosition(pos.x, pos.y, pos.z);
+      }
+      return panner;
+    }
+    if (fallbackPan !== undefined && typeof this.ac.createStereoPanner === 'function') {
+      const sp = this.ac.createStereoPanner();
+      sp.pan.value = Math.max(-1, Math.min(1, fallbackPan));
+      return sp;
+    }
+    return null;
+  }
+
+  /**
+   * Subtle 3D-spatialized (or stereo-panned) distant knock on a cab partition or metal bulkhead.
+   */
+  public bulkheadKnock(pan: number = 0, pos?: { x: number; y: number; z: number }) {
     if (!this.ac || !this.masterGain) return;
     const t = this.ac.currentTime;
     for (const offset of [0, 0.24]) {
-      this.noiseHit(t + offset, 0.08, 220, 2.4, 0.12, pan);
-      this.noiseHit(t + offset, 0.05, 840, 6.0, 0.045, pan);
+      this.noiseHit(t + offset, 0.08, 220, 2.4, 0.12, pan, pos);
+      this.noiseHit(t + offset, 0.05, 840, 6.0, 0.045, pan, pos);
     }
   }
 
   /**
    * Faint trailing footstep echo heard behind the player in empty adjacent cars (Cars A & C).
    */
-  public distantFootstep(pan: number = 0) {
+  public distantFootstep(pan: number = 0, pos?: { x: number; y: number; z: number }) {
     if (!this.ac || !this.masterGain) return;
     const t = this.ac.currentTime;
-    this.noiseHit(t, 0.09, 340, 1.8, 0.075, pan);
-    this.noiseHit(t + 0.42, 0.085, 310, 1.8, 0.05, pan * 0.7);
+    this.noiseHit(t, 0.09, 340, 1.8, 0.075, pan, pos);
+    const secondPos = pos ? { x: pos.x * 0.88, y: pos.y, z: pos.z } : undefined;
+    this.noiseHit(t + 0.42, 0.085, 310, 1.8, 0.05, pan * 0.7, secondPos);
+  }
+
+  /** Short 3D-spatialized tonal pulse (relay chime, distant voicemail cut, glass hum). */
+  public spatialTone(
+    freq: number,
+    dur: number,
+    gainLevel: number,
+    pos?: { x: number; y: number; z: number },
+    fallbackPan: number = 0,
+    type: OscillatorType = 'sine'
+  ) {
+    if (!this.ac || !this.masterGain) return;
+    const t = this.ac.currentTime;
+    const osc = this.ac.createOscillator();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+
+    const gain = this.ac.createGain();
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(gainLevel, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+
+    const nodes: AudioNode[] = [osc, gain];
+    let outNode: AudioNode = gain;
+    const spatial = this.createSpatialNode(pos, fallbackPan);
+    if (spatial) {
+      outNode = gain.connect(spatial);
+      nodes.push(spatial);
+    }
+    osc.connect(gain);
+    outNode.connect(this.masterGain);
+    this.trackTransient(osc, nodes);
+    osc.start(t);
+    osc.stop(t + dur + 0.05);
   }
 
   /**
@@ -1242,12 +1346,12 @@ export class AudioEngine {
   }
 
   /** Faint distant steel gangway chain rattle from an adjacent car (global ambient horror cue). */
-  public distantGangwayRattle(pan: number) {
+  public distantGangwayRattle(pan: number, pos?: { x: number; y: number; z: number }) {
     if (!this.ac || !this.masterGain) return;
     const now = this.ac.currentTime;
-    this.noiseHit(now, 0.09, 1380, 3.8, 0.035, pan);
-    this.noiseHit(now + 0.13, 0.12, 920, 3.1, 0.028, pan);
-    this.noiseHit(now + 0.29, 0.08, 1620, 4.2, 0.02, pan);
+    this.noiseHit(now, 0.09, 1380, 3.8, 0.035, pan, pos);
+    this.noiseHit(now + 0.13, 0.12, 920, 3.1, 0.028, pan, pos);
+    this.noiseHit(now + 0.29, 0.08, 1620, 4.2, 0.02, pan, pos);
   }
 
   /** Brief faint intercom carrier static hiss (strictly observational ambient cue). */
@@ -1314,7 +1418,15 @@ export class AudioEngine {
     }
   }
 
-  private noiseHit(t: number, dur: number, freq: number, q: number, gainLevel: number, pan?: number) {
+  private noiseHit(
+    t: number,
+    dur: number,
+    freq: number,
+    q: number,
+    gainLevel: number,
+    pan?: number,
+    pos?: { x: number; y: number; z: number }
+  ) {
     if (!this.ac || !this.whiteBuffer || !this.masterGain) return;
     const src = this.ac.createBufferSource();
     src.buffer = this.whiteBuffer;
@@ -1331,11 +1443,10 @@ export class AudioEngine {
 
     let node: AudioNode = gain;
     const nodes: AudioNode[] = [src, filter, gain];
-    if (pan !== undefined && this.ac.createStereoPanner) {
-      const panner = this.ac.createStereoPanner();
-      panner.pan.value = pan;
-      node = gain.connect(panner);
-      nodes.push(panner);
+    const spatial = this.createSpatialNode(pos, pan);
+    if (spatial) {
+      node = gain.connect(spatial);
+      nodes.push(spatial);
     }
 
     src.connect(filter);

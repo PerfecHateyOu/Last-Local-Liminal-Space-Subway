@@ -177,5 +177,262 @@
       "title": "The Empty Car",
       "note": "Every stranger was gone at once. Your parents didn’t mention it."
     }
+  },
+  "passengers": {
+    "elena_reyes": {
+      "name": "Elena Reyes (Mom)",
+      "role": "Family · Across the aisle",
+      "schedule": "Hoyt–Schermerhorn → Court Sq (All stops)",
+      "routine": "Checks her phone between stops, folds and unfolds her coat hem, and gauges whether Sam is holding together.",
+      "missable": "Her phone screen reflects a 6:52 AM voicemail header from the hospital whenever the overhead ballast flickers."
+    },
+    "martin_reyes": {
+      "name": "Martin Reyes (Dad)",
+      "role": "Family · Across the aisle",
+      "schedule": "Hoyt–Schermerhorn → Court Sq (All stops)",
+      "routine": "Tracks the overhead strip map, checks his watch at every slowdown, and hides worry behind dry transit complaints.",
+      "missable": "He counts the ceiling panels under his breath on the Greenpoint approach, stopping one short of the real count."
+    },
+    "hector_alvarez": {
+      "name": "Hector Alvarez",
+      "role": "Night-shift custodian · Across Car B",
+      "schedule": "Boards Hoyt–Schermerhorn → Exits Metropolitan Av (Stop 9)",
+      "routine": "Rides with a folded newspaper and quiet exhaustion, glancing up only when the brakes scream.",
+      "missable": "His laminated MTA contractor badge bears a Court Sq lower-level keycode that was decommissioned in 1998."
+    },
+    "nadia_okafor": {
+      "name": "Nadia Okafor",
+      "role": "Late-shift nurse · Same bench, Car B",
+      "schedule": "Boards Fulton St (Stop 2) → Exits Nassau Av (Stop 10)",
+      "routine": "Stares straight ahead into the dark window reflection, keeping her tote pinned tight to her knees.",
+      "missable": "When the car passes Classon Av, she briefly whispers the bed number from Abuela Rosa’s ward without turning."
+    },
+    "devon_park": {
+      "name": "Devon Park",
+      "role": "Audio engineer · Standing near Car B doors",
+      "schedule": "Boards Clinton–Washington Av (Stop 3) → Exits Greenpoint Av (Stop 11)",
+      "routine": "Wears over-ear studio headphones and leans against the door glass, tapping irregular rhythms against the handrail.",
+      "missable": "His headphones aren’t plugged into a phone—the 3.5 mm jack hangs loose against his coat while he nods to a hidden beat."
+    },
+    "arthur_kowalski": {
+      "name": "Arthur Kowalski",
+      "role": "Track inspector · Lead Car A / Car B",
+      "schedule": "Boards Bedford–Nostrand Avs (Stop 5) → Rides to Court Sq",
+      "routine": "Carries a grease-smudged clipboard in hi-vis gear, listening intently to rail joints and relay hums.",
+      "missable": "In Car A he taps twice on the operator cab glass—and something inside the empty cab taps back once."
+    },
+    "mei_lin": {
+      "name": "Mei Lin",
+      "role": "Late commuter · Rear Car C / Car B",
+      "schedule": "Boards Flushing Av (Stop 7) → Exits 21 St (Stop 12)",
+      "routine": "Holds her phone near her chest while scrolling an endless blank thread, never lifting her eyes at False Stops.",
+      "missable": "Every time the doors open early on a False Stop, she quietly steps half a pace back from the yellow strip."
+    },
+    "ninth_rider": {
+      "name": "The Ninth Rider",
+      "role": "Unscheduled figure · Far end of Car B",
+      "schedule": "Never seen boarding · Present after Flushing Av",
+      "routine": "Sits perfectly upright in a long dark overcoat at the far bulkhead, untouched by the train’s sway or braking.",
+      "missable": "The Conductor’s Trip Sheet lists eight riders in Car B—and warns never to acknowledge the ninth when the intercom drops."
+    }
+  },
+  "encounters": {
+    "e01_hoyt_departure": {
+      "title": "11:47 PM Out of Hoyt",
+      "cue": "[Outer-track steel echoes from the abandoned platforms]"
+    },
+    "e02_first_reflection": {
+      "title": "Window Lag",
+      "cue": "[Window glass hums out of phase with the rail]"
+    },
+    "e03_mirror_express": {
+      "title": "Parallel Express",
+      "cue": "[A lit train passes on the dark side—same car number]"
+    },
+    "e04_bedford_relay": {
+      "title": "Relay Room Chime",
+      "cue": "[Faint station chime from behind the tiled bulkhead]"
+    },
+    "e05_haven_breathing": {
+      "title": "Myrtle–Willoughby Breath",
+      "cue": "[Quiet station exhaust fan steadies the air]"
+    },
+    "e06_unscheduled_halt": {
+      "title": "Unscheduled Platform",
+      "cue": "[Brakes release into an unannounced tunnel stop]"
+    },
+    "e07_blackout_turn": {
+      "title": "Tunnel Blackout",
+      "cue": "[Fluorescents dip; footsteps shift down the aisle]"
+    },
+    "e08_chorus_glance": {
+      "title": "Synchronized Glance",
+      "cue": "[Every stranger looks toward the near bench at once]"
+    },
+    "e09_metro_bleed": {
+      "title": "Metropolitan Transfer Bleed",
+      "cue": "[Distant L-line tunnel roar bleeds through the mezzanine]"
+    },
+    "e10_nassau_count": {
+      "title": "Empty Seat Count",
+      "cue": "[A strap swings violently with nobody holding it]"
+    },
+    "e11_greenpoint_voicemail": {
+      "title": "6:52 AM Voicemail",
+      "cue": "[Distant telephone ringtone cuts out behind the bulkhead]"
+    },
+    "e12_trestle_third_track": {
+      "title": "Newtown Creek Third Track",
+      "cue": "[Open-air wind and a parallel rail clatter in the fog]"
+    }
+  },
+  "newspapers": {
+    "act1": {
+      "headline": "METRO NIGHT EDITION — CROSSTOWN SIGNAL WORK",
+      "dateline": "BROOKLYN · 11:40 PM · FREE COPY",
+      "body": "Late-night G trains operate local between Hoyt–Schermerhorn and Court Sq. Riders advised to verify station signage before exiting during overnight track inspection."
+    },
+    "act2": {
+      "headline": "NYCT NOTICE — UNSCHEDULED PLATFORM REPORTS",
+      "dateline": "TRACK G-2 · 12:14 AM · ARCHIVE PRINT",
+      "body": "Crews between Myrtle–Willoughby and Metropolitan Av logged three station chimes where no platform appears on the 1933 Crosstown blueprint. Stay seated if doors open without an announcement."
+    },
+    "act3": {
+      "headline": "QUEENS MORNING LEDGER — 6:52 AM SERVICE RESUMED",
+      "dateline": "LONG ISLAND CITY · 6:52 AM · TOMORROW’S EDITION",
+      "body": "Family of three reported arriving at Court Sq hours after boarding the 11:47 PM local. The classifieds page repeats the same four words in every column: DON’T LET THEM SEE."
+    }
+  },
+  "achievements": {
+    "first_anomaly": {
+      "title": "First Contact",
+      "description": "Catch your first anomaly with a flag or Polaroid photo."
+    },
+    "photo_evidence": {
+      "title": "Silver Halide Evidence",
+      "description": "Successfully photograph an active car anomaly with the Polaroid 600."
+    },
+    "tuning_pro": {
+      "title": "Signal Hunter",
+      "description": "Record at least 3 distinct radio signals on the microcassette recorder."
+    },
+    "broadcaster_lore": {
+      "title": "Phantom Broadcaster",
+      "description": "Discover and record a secret station broadcaster frequency."
+    },
+    "iron_composure": {
+      "title": "The Unbroken Mask",
+      "description": "Complete a full ride with 0 peak suspicion from your parents."
+    },
+    "trestle_cross": {
+      "title": "Night Watch",
+      "description": "Witness the Newtown Creek trestle crossing into the night sky."
+    },
+    "loop_breaker": {
+      "title": "Loop Breaker",
+      "description": "Unlock any alternative escape ending beyond standard Civilian Extraction."
+    },
+    "master_archivist": {
+      "title": "Chief Archivist",
+      "description": "Catalog and document at least 6 distinct anomaly types in your case files."
+    },
+    "echo_collector": {
+      "title": "Lost & Found",
+      "description": "Inspect and archive all 13 Environmental Echoes across Cars A, B, and C."
+    },
+    "restraint_iron": {
+      "title": "Steady Hands",
+      "description": "Hold your nerve through the entire Greenpoint Av restraint moment without flinching."
+    },
+    "nightmare_survivor": {
+      "title": "11:47 PM Local",
+      "description": "Complete a full Story Mode ride in Nightmare difficulty."
+    },
+    "zero_false_flags": {
+      "title": "Cold Eye",
+      "description": "Reach Court Sq without recording a single false flag."
+    },
+    "all_lines_rider": {
+      "title": "Three-Borough Transfer",
+      "description": "Document anomalies across the G, L, and 7 subway lines."
+    },
+    "full_manifest": {
+      "title": "Car B Manifest",
+      "description": "Observe and log all 8 recurring passengers in the Passenger Dossier."
+    },
+    "no_traps": {
+      "title": "Read the Doors",
+      "description": "Complete a full ride without stepping off into a single False Stop trap."
+    },
+    "all_endings": {
+      "title": "End of the Line",
+      "description": "Document all 8 endings in the Case Files archive."
+    }
+  },
+  "vignettes": {
+    "secret_mask": {
+      "heading": "COURT SQ — NORTHBOUND ESCALATOR",
+      "beats": [
+        "The fluorescent hum fades behind you as the comb-plate rises into cool Queens air.",
+        "Elena’s hand finds yours without breaking stride. Her palm is ice cold.",
+        "“You can stop pretending now,” she says quietly. “We saw it too.”"
+      ]
+    },
+    "eternal_commute": {
+      "heading": "HOYT–SCHERMERHORN — TRACK G-2 · 11:47 PM",
+      "beats": [
+        "The doors part onto green tile you already left an hour ago.",
+        "The ceiling clock clicks backward one minute and settles at 11:47.",
+        "Elena smooths her coat and glances at the empty platform. “This is us.”"
+      ]
+    },
+    "signal_archivist": {
+      "heading": "COURT SQ — ABANDONED LOWER LEVEL",
+      "beats": [
+        "Behind the rusted chain-link gate, damp concrete slopes toward a dark stub track.",
+        "Your microcassette reels begin turning on their own, warm in your pocket.",
+        "“Track 4 clear. All units hold position.” For the first time tonight, the tunnel answers back."
+      ]
+    },
+    "skyward_void": {
+      "heading": "SURFACE EMERGENCY HATCH — LONG ISLAND CITY",
+      "beats": [
+        "The rusted crash bar yields to cold mist and an empty sodium-lit avenue.",
+        "Far below the grate, the three-car consist glides into the black tunnel.",
+        "Every window is lit. Not a single silhouette sits inside."
+      ]
+    },
+    "dawn_horizon": {
+      "heading": "COURT SQ — 6:52 AM DAYLIGHT",
+      "beats": [
+        "Pale morning sunlight cuts straight down the stairwell where midnight should be.",
+        "Martin shields his eyes and lowers his watch, letting the minute hand run.",
+        "Nobody asks how seven hours disappeared between Greenpoint and Queens."
+      ]
+    },
+    "exposed": {
+      "heading": "COURT SQ — MEZZANINE TURNSTILES",
+      "beats": [
+        "Martin’s hand never leaves your shoulder as the metal turnstile clacks shut.",
+        "Elena walks half a step ahead, clutching her purse against her ribs.",
+        "All the way up to Jackson Avenue, nobody speaks a single word."
+      ]
+    },
+    "collapse": {
+      "heading": "JACKSON AVENUE — STREET LEVEL",
+      "beats": [
+        "Wet pavement reflects the green entrance globe, though you don’t remember the stairs.",
+        "Elena still has her fingers twisted tightly around your coat sleeve.",
+        "Between Nassau Av and the street, three stops are missing like torn film."
+      ]
+    },
+    "civilian_extraction": {
+      "heading": "COURT SQ — MAIN CONCOURSE",
+      "beats": [
+        "The doors slide open with a tired pneumatic sigh and ordinary commuter chatter.",
+        "Your parents push through the turnstiles, already debating late-night diners.",
+        "Behind you, the empty G train waits one second longer than the schedule calls for."
+      ]
+    }
   }
 }

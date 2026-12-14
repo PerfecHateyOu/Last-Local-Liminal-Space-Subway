@@ -14,6 +14,7 @@ import { evp } from '../game/evpManager';
 import { TapePlayButton } from './TapePlayButton';
 import { practice } from '../game/practice';
 import { resolveEnding, endingSummary, endingText, loadEndingsArchive, ENDINGS, ENDING_IDS } from '../game/endings';
+import { ENDING_VIGNETTES } from '../game/endingVignettes';
 import { routeText } from '../game/routeText';
 import { CaseFilesModal } from './CaseFilesModal';
 import { ServiceNotebook } from './ServiceNotebook';
@@ -33,6 +34,7 @@ interface ReportScreenProps {
 export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlayAgain, onTitle }) => {
   const [showCaseFiles, setShowCaseFiles] = React.useState(false);
   const [showNotebook, setShowNotebook] = React.useState(false);
+  const [vignetteBeat, setVignetteBeat] = React.useState(0);
   const G = engine;
   const b = G.getBand(13);
   const secret = G.peak === 0;
@@ -40,9 +42,22 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
   // The ending was decided when the ride ended (game/endings.ts).
   const endingDef = G.resolvedEnding ?? resolveEnding(endingSummary(G));
   const endingNarrative = endingText(endingDef).narrative;
+  const vignetteSpec = ENDING_VIGNETTES[endingDef.id];
   const rt = routeText();
   const endingBadge = endingDef.badge;
   const validRideReport = G.lastRideReport && isValidRideReport(G.lastRideReport) ? G.lastRideReport : null;
+
+  React.useEffect(() => {
+    setVignetteBeat(0);
+    if (!vignetteSpec?.beats.length) return;
+    const id = window.setInterval(() => {
+      const live = G.endingVignette.getState();
+      if (live && live.endingId === endingDef.id) {
+        setVignetteBeat(live.beatIndex);
+      }
+    }, 350);
+    return () => window.clearInterval(id);
+  }, [G, endingDef.id, vignetteSpec]);
 
   const endingsArchive = loadEndingsArchive();
   const documentedEndingsCount = ENDING_IDS.filter((id) => !!endingsArchive[id]).length;
@@ -112,13 +127,52 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
             </div>
           </div>
 
-          {/* Narrative Outcome */}
+          {/* Narrative Outcome + Synchronized Staged 3D Epilogue Vignette */}
           <div className="mb-5 p-3.5 rounded bg-black/5 border-l-4 border-g-line text-sm sm:text-base leading-relaxed relative z-10">
             <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-paper-ink text-cream font-mono text-2xs font-bold tracking-wider mb-2">
               <Compass className="w-3.5 h-3.5 text-warn" />
               <span>{endingBadge}</span>
             </div>
             <div className="font-semibold text-paper-ink">{endingNarrative}</div>
+            {vignetteSpec && vignetteSpec.beats.length > 0 && (
+              <div
+                data-testid="ending-vignette-strip"
+                className="mt-3 pt-2.5 border-t border-paper-faint/70 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-mono text-3xs font-bold uppercase tracking-wider text-paper-dim">
+                    {vignetteSpec.heading} · Beat {Math.min(vignetteBeat + 1, vignetteSpec.beats.length)}/{vignetteSpec.beats.length}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {vignetteBeat + 1 < vignetteSpec.beats.length && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          G.endingVignette.nextBeat();
+                          setVignetteBeat((prev) => Math.min(vignetteSpec.beats.length - 1, prev + 1));
+                        }}
+                        className="px-2 py-0.5 rounded bg-paper-ink/10 hover:bg-paper-ink/20 font-mono text-4xs font-bold text-paper-ink uppercase"
+                      >
+                        Next
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        G.endingVignette.skip();
+                        setVignetteBeat(vignetteSpec.beats.length - 1);
+                      }}
+                      className="px-2 py-0.5 rounded bg-paper-ink/10 hover:bg-paper-ink/20 font-mono text-4xs font-bold text-paper-dim uppercase"
+                    >
+                      Skip
+                    </button>
+                  </div>
+                </div>
+                <p className="italic text-[#2f312b] leading-snug">
+                  {vignetteSpec.beats[Math.min(vignetteBeat, vignetteSpec.beats.length - 1)]}
+                </p>
+              </div>
+            )}
             {G.isPractice && (
               <p data-testid="practice-note" className="mt-2 text-xs text-paper-dim font-semibold">
                 Practice run: nothing from this ride is saved. Endings, badges, Case Files, tapes and prints

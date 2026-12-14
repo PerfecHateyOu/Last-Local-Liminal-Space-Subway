@@ -24,6 +24,13 @@ import {
   type OperatorCabHandle,
 } from './cabDetails';
 import { buildEchoWorldProps, type EchoWorldProp } from '../game/echoes';
+import {
+  archetypeForStation,
+  buildFloorNewspapersAndGrime,
+  buildStationArchitecture,
+  type FloorDetailsHandle,
+  type StationArchitectureHandle,
+} from './stationArchitecture';
 
 export interface TargetEntry {
   root: THREE.Object3D;
@@ -183,6 +190,8 @@ export class SubwayCarBuilder {
   public echoProps: EchoWorldProp[] = [];
   private disposeEchoes: (() => void) | null = null;
   private highlightedEchoTid: string | null = null;
+  public floorDetails: FloorDetailsHandle | null = null;
+  private stationArchHandles: StationArchitectureHandle[] = [];
 
   constructor(scene: THREE.Scene, maxAniso: number = 8) {
     this.scene = scene;
@@ -312,6 +321,8 @@ export class SubwayCarBuilder {
     });
     this.echoProps = echoesBuilt.props;
     this.disposeEchoes = echoesBuilt.dispose;
+    this.floorDetails = buildFloorNewspapersAndGrime();
+    this.carGroup.add(this.floorDetails.group);
     this.buildTunnel();
     this.passingTrain = new PassingTrain(this.worldGroup);
     this.trestle = new TrestleBuilder(this.worldGroup);
@@ -1067,6 +1078,14 @@ export class SubwayCarBuilder {
       g.add(marker);
     });
 
+    // Modular NYC station architectural kit (Hoyt cavern, Brooklyn Local, Metropolitan transfer, Court Sq terminus)
+    const archKit = buildStationArchitecture();
+    g.add(archKit.root);
+    this.stationArchHandles.push(archKit);
+
+    let isOpenAir = false;
+    let currentDetail: 'low' | 'medium' | 'high' = 'high';
+
     const stationObj: StationObject = {
       g,
       baseX: 0,
@@ -1075,10 +1094,13 @@ export class SubwayCarBuilder {
         stationObj.name = name;
         this.textureGen.drawStationSign(signCanvas.getContext('2d')!, name, activeRouteId);
         signTex.needsUpdate = true;
+        archKit.setArchetype(archetypeForStation(name));
       },
       setOpenAir: (on: boolean) => {
+        isOpenAir = on;
         wall.visible = !on;
         mosaicTrim.visible = !on;
+        archKit.root.visible = !on && currentDetail !== 'low';
       },
       setRouteTheme: (routeId: 'G' | 'L' | '7') => {
         if (activeRouteId === routeId) return;
@@ -1097,7 +1119,10 @@ export class SubwayCarBuilder {
         }
       },
       setDetailLevel: (level: 'low' | 'medium' | 'high') => {
+        currentDetail = level;
         propsGroup.visible = level !== 'low';
+        archKit.setDetailLevel(level);
+        if (isOpenAir) archKit.root.visible = false;
       },
     };
 
@@ -1442,6 +1467,10 @@ export class SubwayCarBuilder {
     this.disposeEchoes = null;
     this.echoProps = [];
     this.highlightedEchoTid = null;
+    this.floorDetails?.dispose();
+    this.floorDetails = null;
+    this.stationArchHandles.forEach((h) => h.dispose());
+    this.stationArchHandles = [];
     this.leadCab?.dispose();
     this.leadCab = null;
     this.rearCab?.dispose();

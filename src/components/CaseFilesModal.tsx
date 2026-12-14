@@ -7,7 +7,7 @@
  * 4. Endings & Achievements (8 escape endings + career investigation badges)
  */
 import React, { useState } from 'react';
-import { X, Eye, Award, Image as ImageIcon, Radio, CheckCircle2, Lock, Bookmark, BookOpen, FileText, ArrowLeft, Clock } from 'lucide-react';
+import { X, Eye, Award, Image as ImageIcon, Radio, CheckCircle2, Lock, Bookmark, BookOpen, FileText, ArrowLeft, Clock, Users } from 'lucide-react';
 import { GameEngine } from '../game/gameState';
 import { PSYCH_CLASS, PSYCH_ENTRIES, PSYCH_IDS, entryState, loadArchive } from '../game/psychLog';
 import { EVP_SIGNALS, loadEvpArchive, transcriptOf, titleOf, EvpTape } from '../game/evpManager';
@@ -15,6 +15,12 @@ import { ENDINGS, ENDING_IDS, loadEndingsArchive, endingText } from '../game/end
 import { loadPersistentPolaroids, polaroidManager } from '../game/polaroidManager';
 import { ACHIEVEMENTS, ACHIEVEMENT_IDS, loadAchievements } from '../game/achievements';
 import { ECHOES, ECHO_CATEGORY_LABELS, countDiscoveredEchoes, loadEchoArchive } from '../game/echoes';
+import {
+  PASSENGERS,
+  PASSENGER_IDS,
+  getWitnessedPassengerCount,
+  loadPassengerArchive,
+} from '../game/passengerDossier';
 import { formatDuration, formatTimestamp, loadRideReports, type RideReport } from '../game/rideReports';
 import { TapePlayButton } from './TapePlayButton';
 import { RideReportDetails } from './RideReportDetails';
@@ -23,7 +29,7 @@ import { Overlay } from '../ui/Overlay';
 import { PolaroidPhoto } from '../types';
 import { StatusChip } from '../ui/StatusChip';
 
-export type CaseFilesTab = 'anomalies' | 'echoes' | 'reports' | 'polaroids' | 'tapes' | 'endings';
+export type CaseFilesTab = 'anomalies' | 'passengers' | 'echoes' | 'reports' | 'polaroids' | 'tapes' | 'endings';
 
 interface CaseFilesModalProps {
   engine?: GameEngine;
@@ -31,7 +37,7 @@ interface CaseFilesModalProps {
   initialTab?: CaseFilesTab;
 }
 
-const CASE_TABS: readonly CaseFilesTab[] = ['anomalies', 'echoes', 'reports', 'polaroids', 'tapes', 'endings'];
+const CASE_TABS: readonly CaseFilesTab[] = ['anomalies', 'passengers', 'echoes', 'reports', 'polaroids', 'tapes', 'endings'];
 
 export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
   engine,
@@ -54,6 +60,9 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
 
   const echoArchive = loadEchoArchive();
   const echoCount = countDiscoveredEchoes(echoArchive);
+
+  const passengerArchive = loadPassengerArchive();
+  const passengerCount = getWitnessedPassengerCount(passengerArchive);
 
   const rideReports = loadRideReports();
 
@@ -150,15 +159,16 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
           </button>
         </div>
 
-        {/* Tab Navigation: 2×3 on phones, 3×2 on small tablets, one row on wide screens; Arrow keys supported */}
+        {/* Tab Navigation: responsive grid with Arrow key support */}
         <div
           role="tablist"
           aria-label="Case Files sections"
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-px px-4 sm:px-6 pt-2 border-b border-paper-line bg-paper-2 relative z-10"
+          className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-px px-4 sm:px-6 pt-2 border-b border-paper-line bg-paper-2 relative z-10"
         >
           {(
             [
               ['anomalies', 'Anomalies', `${documentedCount}/13`, Eye],
+              ['passengers', 'Riders', `${passengerCount}/${PASSENGER_IDS.length}`, Users],
               ['echoes', 'Echoes', `${echoCount}/${ECHOES.length}`, Bookmark],
               ['reports', 'Reports', `${rideReports.length}`, FileText],
               ['polaroids', 'Polaroids', `${allPhotos.length}`, ImageIcon],
@@ -347,6 +357,95 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
                   );
                 });
               })()}
+            </div>
+          )}
+
+          {/* TAB 1B: PASSENGER DOSSIER (8 Recurring Commuters across Cars A, B, C) */}
+          {activeTab === 'passengers' && (
+            <div className="space-y-4" data-testid="cf-passengers-panel">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2.5 border-b border-paper-line">
+                <div>
+                  <h3 className="font-black text-sm uppercase tracking-tight text-paper-ink">
+                    Passenger Manifest ({passengerCount} of {PASSENGER_IDS.length} Observed)
+                  </h3>
+                  <p className="text-xs text-paper-dim mt-0.5">
+                    Recurring riders aboard the 11:47 PM local. Observe them across Cars A, B, and C to log their schedules and missable behaviors.
+                  </p>
+                </div>
+              </div>
+              <div
+                className="h-1.5 rounded-sm bg-paper-line overflow-hidden"
+                role="img"
+                aria-label={`${passengerCount} of ${PASSENGER_IDS.length} recurring passengers observed`}
+              >
+                <div
+                  className="h-full bg-g-deep transition-all duration-300"
+                  style={{ width: `${(passengerCount / PASSENGER_IDS.length) * 100}%` }}
+                />
+              </div>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {PASSENGER_IDS.map((id) => {
+                  const def = PASSENGERS[id];
+                  const rec = passengerArchive[id];
+                  const seen = !!rec;
+                  const carLabel = def.carIndex === 0 ? 'Car A' : def.carIndex === 1 ? 'Car B' : 'Car C';
+                  return (
+                    <li
+                      key={id}
+                      data-testid={`passenger-card-${id}`}
+                      data-observed={seen ? 'true' : 'false'}
+                      className={`p-3 rounded-sm border ${
+                        seen
+                          ? 'bg-white/75 border-paper-ink/40 text-paper-ink'
+                          : 'bg-black/5 border-dashed border-paper-line text-paper-dim'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-mono text-4xs font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-paper-2 border border-paper-line text-paper-ink">
+                          {carLabel} · Stops {def.boardStop}–{def.exitStop}
+                        </span>
+                        {seen ? (
+                          <span className="inline-flex items-center gap-1 font-mono text-4xs font-bold text-g-deep">
+                            <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                            LOGGED {rec.ridesSeen}×
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-mono text-4xs font-bold text-paper-dim">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            UNOBSERVED
+                          </span>
+                        )}
+                      </div>
+                      {seen ? (
+                        <>
+                          <h4 className="font-extrabold text-sm text-paper-ink">{def.name}</h4>
+                          <p className="font-mono text-3xs text-paper-dim mt-0.5">{def.role}</p>
+                          <p className="font-mono text-4xs text-paper-dim mt-1">{def.schedule}</p>
+                          <p className="mt-1.5 text-xs leading-relaxed text-[#2b2d26]">{def.routine}</p>
+                          <div className="mt-2 pt-1.5 border-t border-paper-line/80 text-2xs">
+                            {rec.missableWitnessed ? (
+                              <p className="text-g-deep font-semibold leading-snug">
+                                Field note: {def.missable}
+                              </p>
+                            ) : (
+                              <p className="italic text-paper-dim">
+                                Field note redacted — stay alert during mid-ride encounters.
+                              </p>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <h4 className="font-bold text-xs text-paper-dim italic mt-1">Unidentified rider ({carLabel})</h4>
+                          <p className="mt-1 text-2xs leading-snug text-paper-dim">
+                            Look toward fellow commuters across Cars A, B, and C during Story Mode rides to file their profile.
+                          </p>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
           )}
 

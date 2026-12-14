@@ -3,10 +3,11 @@
  * Authentic NYC subway mosaic plaque and station briefing, plus the Case Files dossier.
  */
 import React from 'react';
-import { Smartphone, Keyboard, Hand, Settings as SettingsIcon, BookOpen, GraduationCap, Lock, TrainFront } from 'lucide-react';
+import { Smartphone, Keyboard, Hand, Settings as SettingsIcon, BookOpen, GraduationCap, Lock, TrainFront, Play, Trash2 } from 'lucide-react';
 import { loadArchive, entryState, PSYCH_ENTRIES, PSYCH_IDS, PSYCH_CLASS } from '../game/psychLog';
 import { loadEvpArchive, EVP_SIGNALS } from '../game/evpManager';
 import { loadEndingsArchive, ENDING_IDS } from '../game/endings';
+import { clearCampaignCheckpoint, loadCampaignCheckpoint, type CampaignCheckpoint } from '../game/campaignCheckpoints';
 import { useProgressEpoch } from '../settings';
 import { CaseFilesModal } from './CaseFilesModal';
 import { GameEngine } from '../game/gameState';
@@ -39,6 +40,7 @@ const SECONDARY =
 
 interface StartScreenProps {
   onStart: (nightmare: boolean, startChapter: number) => void;
+  onResumeCheckpoint?: (cp: CampaignCheckpoint) => void;
   onFreePlay: () => void;
   onOpenSettings: () => void;
   /** Replay the practice stretch (it runs by itself before the first ride). */
@@ -47,7 +49,15 @@ interface StartScreenProps {
   engine?: GameEngine;
 }
 
-export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onFreePlay, onOpenSettings, onPractice, isTouch, engine }) => {
+export const StartScreen: React.FC<StartScreenProps> = ({
+  onStart,
+  onResumeCheckpoint,
+  onFreePlay,
+  onOpenSettings,
+  onPractice,
+  isTouch,
+  engine,
+}) => {
   const input: InputKind = isTouch ? 'touch' : 'keyboard';
   const [nightmare, setNightmare] = React.useState(false);
   // Chapter II and III are practice runs (nothing is saved); kept from the last ride's choice.
@@ -61,9 +71,11 @@ export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onFreePlay, o
     }
   }, []);
   const [showLog, setShowLog] = React.useState(false);
+  const [cpVersion, setCpVersion] = React.useState(0);
 
   // Re-read when the Case Files open and after saved progress is erased in Settings.
   const progressEpoch = useProgressEpoch();
+  const checkpoint = React.useMemo(() => loadCampaignCheckpoint(), [progressEpoch, cpVersion]);
   const archive = React.useMemo(() => loadArchive(), [showLog, progressEpoch]);
   const documentedCount = PSYCH_IDS.filter((id) => entryState(archive[id]) === 'documented').length;
   const tapeCount = React.useMemo(() => Object.keys(loadEvpArchive()).length, [showLog, progressEpoch]);
@@ -119,8 +131,44 @@ export const StartScreen: React.FC<StartScreenProps> = ({ onStart, onFreePlay, o
           </div>
         </div>
 
-        {/* Board the Train, then the secondary actions as one row, then what's locked */}
+        {/* Board the Train, optional Resume Checkpoint, then secondary actions */}
         <div className="start-actions mt-4 flex flex-col gap-3">
+          {checkpoint && onResumeCheckpoint && (
+            <div
+              data-testid="resume-checkpoint-bar"
+              className="flex items-stretch gap-2 rounded border border-g-line/45 bg-[#121a14] p-2"
+            >
+              <button
+                type="button"
+                onClick={() => onResumeCheckpoint(checkpoint)}
+                className="flex-1 px-4 py-2.5 rounded bg-g-line/15 hover:bg-g-line/25 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream flex items-center gap-2.5"
+              >
+                <Play className="w-4 h-4 text-g-line shrink-0" aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block text-xs sm:text-sm font-extrabold text-cream">
+                    Resume Chapter {checkpoint.chapter === 2 ? 'II' : 'III'} · {checkpoint.stationLabel}
+                  </span>
+                  <span className="block font-mono text-3xs text-dim">
+                    {checkpoint.routeId} Line · On-record checkpoint · Sanity {Math.round(checkpoint.san)}
+                    {checkpoint.nightmare ? ' · Nightmare' : ''}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearCampaignCheckpoint();
+                  setCpVersion((v) => v + 1);
+                }}
+                aria-label="Discard saved checkpoint"
+                title="Discard saved checkpoint"
+                className="tap px-3 rounded border border-white/10 hover:border-white/30 bg-white/5 text-dim hover:text-cream transition-colors"
+              >
+                <Trash2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <button
             onClick={() => onStart(nightmareUnlocked && nightmare, nightmareUnlocked ? startChapter : 1)}
             className="px-6 py-3.5 rounded bg-g-line hover:bg-g-line-hi text-g-line-ink font-extrabold text-base sm:text-lg tracking-wide transition-all shadow-lg active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cream flex items-center justify-center gap-2"

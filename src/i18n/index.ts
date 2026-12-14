@@ -40,7 +40,7 @@ export function getCatalog(locale: LocaleId = activeLocale): TranslationCatalog 
   return CATALOGS[locale] ?? CATALOGS.en;
 }
 
-function resolveRaw(catalog: unknown, key: string): string | undefined {
+function resolveNode(catalog: unknown, key: string): unknown {
   let cursor: unknown = catalog;
   for (const part of key.split('.')) {
     if (!cursor || typeof cursor !== 'object' || !(part in cursor)) {
@@ -48,7 +48,12 @@ function resolveRaw(catalog: unknown, key: string): string | undefined {
     }
     cursor = (cursor as Record<string, unknown>)[part];
   }
-  return typeof cursor === 'string' ? cursor : undefined;
+  return cursor;
+}
+
+function resolveRaw(catalog: unknown, key: string): string | undefined {
+  const val = resolveNode(catalog, key);
+  return typeof val === 'string' ? val : undefined;
 }
 
 /**
@@ -71,6 +76,15 @@ export function t(
   );
 }
 
+/** Look up a localized string array (e.g. multi-beat epilogue captions). */
+export function tArray(key: string, locale: LocaleId = activeLocale): readonly string[] {
+  const raw = resolveNode(getCatalog(locale), key) ?? resolveNode(CATALOGS.en, key);
+  if (Array.isArray(raw) && raw.every((item) => typeof item === 'string')) {
+    return raw as string[];
+  }
+  throw new Error(`Missing or invalid i18n string array key: "${key}"`);
+}
+
 /** Runtime check for tests or dynamic lookups. */
 export function hasTranslationKey(key: string, locale: LocaleId = activeLocale): boolean {
   const val = resolveRaw(getCatalog(locale), key);
@@ -81,12 +95,12 @@ export function hasTranslationKey(key: string, locale: LocaleId = activeLocale):
 export function getAllTranslationKeys(locale: LocaleId = activeLocale): TranslationKey[] {
   const out: string[] = [];
   const walk = (node: unknown, prefix: string) => {
-    if (!node || typeof node !== 'object') return;
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return;
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
       const next = prefix ? `${prefix}.${k}` : k;
       if (typeof v === 'string') {
         out.push(next);
-      } else if (v && typeof v === 'object') {
+      } else if (v && typeof v === 'object' && !Array.isArray(v)) {
         walk(v, next);
       }
     }

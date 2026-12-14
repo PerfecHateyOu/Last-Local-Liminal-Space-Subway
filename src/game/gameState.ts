@@ -50,7 +50,16 @@ import { deriveSeededStream, type SeededRng } from './seededRng';
 import { PassingTrain } from '../graphics/passingTrain';
 import { routeManager } from './routeManager';
 import { routeText, fillRoute } from './routeText';
-import { resolveEnding, endingSummary, endingText, recordEndingToArchive, EndingDefinition, ExitChoice } from './endings';
+import {
+  resolveEnding,
+  endingSummary,
+  endingText,
+  recordEndingToArchive,
+  loadEndingsArchive,
+  ENDING_IDS,
+  EndingDefinition,
+  ExitChoice,
+} from './endings';
 import {
   ECHOES,
   ECHO_BY_ID,
@@ -83,6 +92,24 @@ import { Tutorial, markTutorialSeen } from './tutorial';
 import * as engineVitals from './engineVitals';
 import * as engineTools from './engineTools';
 import * as engineTrial from './engineTrial';
+import * as engineMaskAndParents from './engineMaskAndParents';
+import * as engineAtmosphere from './engineAtmosphere';
+import {
+  clearCampaignCheckpoint,
+  saveCampaignCheckpoint,
+  type CampaignCheckpoint,
+} from './campaignCheckpoints';
+import {
+  getWitnessedPassengerCount,
+  observePassenger,
+  passengerIdForTid,
+  PASSENGER_IDS,
+  witnessPassengerMissable,
+  type PassengerId,
+} from './passengerDossier';
+import { PassengerScheduler } from './passengerScheduler';
+import { EncounterDirector, type ScriptedEncounterDef } from './encounterDirector';
+import { EndingVignettePlayer } from './endingVignettes';
 import {
   MIN_ANOMALY_NOTICE_SEC,
   topSpeedFor,
@@ -321,6 +348,11 @@ export class GameEngine {
 
   public choice: ChoiceState | null = null;
   public keyHintShown: boolean = false;
+  public passengerScheduler = new PassengerScheduler();
+  public encounterDirector = new EncounterDirector();
+  public endingVignette = new EndingVignettePlayer();
+  private observedPassengersThisRide = new Set<PassengerId>();
+  private stopDwellElapsed = 0;
 
   // Audio & Atmosphere Timers
   public subUntil: number = 0;
@@ -765,6 +797,12 @@ export class GameEngine {
     this.randomStreams.clear();
     this.earlyArrivalCue.reset();
     this.ambientHorror.reset(this.ambientCallbacks, this.rideSeed);
+    this.passengerScheduler.reset();
+    this.encounterDirector.reset();
+    this.endingVignette.stop();
+    this.observedPassengersThisRide.clear();
+    this.stopDwellElapsed = 0;
+    this.carBuilder.floorDetails?.setAct(1);
     this.life.setSeed(this.rideSeed);
     this.freePlayCtrl.reset();
     audioEngine.stopTransients();
@@ -1226,11 +1264,32 @@ export class GameEngine {
     const dVal = this.nightmare ? Math.min(NIGHTMARE.minDrift, base * NIGHTMARE.drift) : base;
     this.addSanity(dVal, 'Per-stop drift');
 
-    // Chapter progression and analog rollsign trigger
+    // Chapter progression, floor newspaper edition, and analog rollsign trigger
     const targetChapter = chapterForStop(seg.stop);
+    const actNum = (targetChapter.index === 1 ? 1 : targetChapter.index === 2 ? 2 : 3) as 1 | 2 | 3;
+    this.carBuilder.floorDetails?.setAct(actNum);
     if (!this.freePlay && targetChapter.index !== this.lastShownChapterIndex) {
       this.lastShownChapterIndex = targetChapter.index;
       this.sched(0.6, () => this.triggerChapterRollsign(targetChapter));
+    }
+
+    // Save atomic Act III checkpoint when entering Segment 10 (Stop 11 Greenpoint Av)
+    if (!this.freePlay && idx === 10 && !offRecord()) {
+      saveCampaignCheckpoint({
+        chapter: 3,
+        segIdx: 10,
+        routeId: routeManager.routeId,
+        nightmare: this.nightmare,
+        rideSeed: this.rideSeed,
+        rideId: this.rideId,
+        san: this.san,
+        sus: this.sus,
+        peak: this.peak,
+        interventions: this.interventions,
+        acc: { ...this.acc },
+        trials: [...this.trials],
+        stationLabel: routeManager.getStopName(10),
+      });
     }
 
     // Slide station platforms
@@ -1259,6 +1318,12 @@ export class GameEngine {
     cb.stB.setOpenAir(onG && seg.stop === 12 && !seg.b); // arriving at 21 St
 
     cb.crowd.forEach((c) => (c.g.visible = !!seg.crowd));
+    this.passengerScheduler.onDepartStop(
+      seg.stop,
+      [...cb.crowd, ...cb.carAPassengers, ...cb.carCPassengers],
+      { freePlay: this.freePlay }
+    );
+    this.encounterDirector.planSegment(seg, { freePlay: this.freePlay, tutorial: !!this.tutorial });
     if (!this.freePlay && !evp.hasRecorder && (seg.stop > 6 || (seg.stop === 6 && seg.b))) {
       this.sched(6.0, () => this.giveRecorder('train'));
     }
@@ -1307,66 +1372,23 @@ export class GameEngine {
     this.notifyUI();
   }
 
-  private chatDialogue([who, line]: [number, string]) {
-    if (this.choice || this.restraint || this.intervening || this.phase !== 'ride') return;
-    this.carBuilder.parents.forEach((p) => {
-      if (!p.force && !p.frozen) {
-        p.mode = 'other';
-        p.until = this.GT + 3.2;
-      }
-    });
-    const speaker = this.carBuilder.parents[who].label;
-    const listener = this.carBuilder.parents[1 - who].label;
-    this.setSub(`<b>${speaker}:</b> ${line} <em>(to ${listener})</em>`, CHAT_LINE_S);
+  private chatDialogue(pair: [number, string]) {
+    return engineAtmosphere.chatDialogue(this, pair);
   }
 
-  /**
-   * Now and then a train passes the other way, mid-cruise: ambience, nothing to flag. Its odds
-   * don't depend on the next stop (no second door tell), it's done at least 10 s before braking
-   * (never near the arrival flicker), and it skips the trestle, the restraint stretch, the
-   * unscheduled 6b, the last stretch, and Screen effects Reduced.
-   */
   private planPassingTrain(seg: SegmentDef) {
-    this.carBuilder.passingTrain.stop();
-    this.passAt = null;
-    const trestle = Number.isFinite(this.trestleExitAt) || this.trestleEnterAt !== null;
-    if (seg.b || seg.restraint || seg.stop === 13 || trestle || settings.effectsReduced()) return;
-    const latest = TA + this.cruiseOf(seg) - 10 - PassingTrain.duration(this.topSpeed);
-    if (latest > 8 && this.random('cosmetic') < GameEngine.PASS_CHANCE) {
-      this.passAt = 8 + this.random('cosmetic') * (latest - 8);
-    }
+    return engineAtmosphere.planPassingTrain(this, seg, GameEngine.PASS_CHANCE);
   }
 
-  /**
-   * Plans the third-rail gap tube flicker and occasional in-transit conductor broadcasts.
-   *
-   * The flicker follows the Nightmare bulb rules (doc 4.4): one tube, never the whole car, so the
-   * arrival flicker tick stays unique. It is done at least TUBE_FLICKER_CLEAR s before braking
-   * (like the passing train, doc 4.5), and never planned with Screen effects: Reduced.
-   */
   private planAtmosphere(seg: SegmentDef) {
-    this.tubeFlickerAt = null;
-    this.tubeFlicker = null;
-    this.conductorAt = null;
-    this.conductorFree = [];
-    this.squealedThisBrake = false;
-
-    const trestle = Number.isFinite(this.trestleExitAt) || this.trestleEnterAt !== null;
-    if (seg.b || seg.restraint || seg.stop === 13 || trestle) return;
-
-    const cruise = this.cruiseOf(seg);
-    // Braking starts at TA + cruise.
-    const earliest = TA + 3;
-    const latest = TA + cruise - GameEngine.TUBE_FLICKER_CLEAR - GameEngine.TUBE_FLICKER_S;
-    if (!this.freePlay && !settings.effectsReduced() && latest > earliest && this.random('cosmetic') < GameEngine.TUBE_FLICKER_CHANCE) {
-      this.tubeFlickerAt = earliest + this.random('cosmetic') * (latest - earliest);
-    }
-    // Whether the conductor speaks doesn't depend on the stretch (no chat/no-chat tell for Stops
-    // 4, 6 and 9); only when does, so it never talks over a scripted line.
-    if (cruise > 18 && this.random('cosmetic') < GameEngine.CONDUCTOR_CHANCE) {
-      this.conductorFree = this.conductorSlots(seg);
-      this.conductorAt = this.pickIn(this.conductorFree);
-    }
+    return engineAtmosphere.planAtmosphere(this, seg, {
+      tubeFlickerClear: GameEngine.TUBE_FLICKER_CLEAR,
+      tubeFlickerS: GameEngine.TUBE_FLICKER_S,
+      tubeFlickerChance: GameEngine.TUBE_FLICKER_CHANCE,
+      conductorChance: GameEngine.CONDUCTOR_CHANCE,
+      conductorS: GameEngine.CONDUCTOR_S,
+      conductorGap: GameEngine.CONDUCTOR_GAP,
+    });
   }
 
   /** In-transit conductor PA: chance per stretch, how long its subtitle shows (s), and the gap kept around other lines (s). */
@@ -1374,51 +1396,16 @@ export class GameEngine {
   public static CONDUCTOR_S = 2.6;
   public static CONDUCTOR_GAP = 0.5;
 
-  /**
-   * Where the conductor may start on a stretch: after the departure "Stand clear" PA and at least
-   * INTERCOM_MIN_ROOM s before braking, but never over the "The next stop is…" PA (every
-   * stretch, so it doesn't depend on seg.silent), the parents' chat or a mask check. The slot
-   * between departure and the next-stop PA is always free, so every eligible stretch has room.
-   */
   public conductorSlots(seg: SegmentDef): [number, number][] {
-    const D = GameEngine.CONDUCTOR_S;
-    const M = GameEngine.CONDUCTOR_GAP;
-    const blocks: [number, number][] = [[NEXT_STOP_PA_AT, NEXT_STOP_PA_AT + NEXT_STOP_PA_S]];
-    if (seg.chat !== undefined) blocks.push([CHAT_AT[0], CHAT_AT[1] + CHAT_LINE_S]);
-    (seg._masks || []).forEach((m) => blocks.push([m.t, m.t + MASK_CHECK_S]));
-    const latest = TA + this.cruiseOf(seg) - INTERCOM_MIN_ROOM - D;
-    let free: [number, number][] = [[1.0, latest]];
-    for (const [a, b] of blocks) {
-      free = free.flatMap(([s, e]): [number, number][] => [
-        [s, Math.min(e, a - M - D)],
-        [Math.max(s, b + M), e],
-      ]).filter(([s, e]) => e > s);
-    }
-    return free;
+    return engineAtmosphere.conductorSlots(this, seg, GameEngine.CONDUCTOR_S, GameEngine.CONDUCTOR_GAP);
   }
 
-  /** A uniformly random point in a set of ranges, or null if they're empty. */
-  private pickIn(ranges: [number, number][]): number | null {
-    const total = ranges.reduce((n, [s, e]) => n + (e - s), 0);
-    if (total <= 0) return null;
-    let r = this.random('cosmetic') * total;
-    for (const [s, e] of ranges) {
-      if (r <= e - s) return s + r;
-      r -= e - s;
-    }
-    return ranges[ranges.length - 1][1];
-  }
-
-  /** Something is already talking or on screen: a PA, a subtitle, a prompt, the intercom. */
   private conductorBusy(): boolean {
-    return !!this.paText || !!this.subHtml || !!this.choice || !!this.restraint || this.intervening || this.GT < this.intercomUntil;
+    return engineAtmosphere.conductorBusy(this);
   }
 
-  /** Play one garbled conductor line, through setPA so it's subtitled and the music ducks. */
   private playConductor() {
-    const v = Math.floor(this.random('cosmetic') * CONDUCTOR_LINES.length) + 1; // 1, 2, or 3
-    audioEngine.conductorBroadcast(v);
-    this.setPA(CONDUCTOR_LINES[v - 1], GameEngine.CONDUCTOR_S, { speak: false });
+    return engineAtmosphere.playConductor(this, GameEngine.CONDUCTOR_S);
   }
 
   private lifeRolesCache: { noHabits: Set<PersonObject>; still: Set<PersonObject> } | null = null;
@@ -1437,24 +1424,87 @@ export class GameEngine {
   public static TUBE_FLICKER_S = 0.16;
   public static TUBE_FLICKER_CLEAR = 10;
 
-  /**
-   * Flicker one ceiling tube for TUBE_FLICKER_S of game time, with the third-rail spark. Skips a
-   * tube showing the cold-light anomaly and tubes already out. Returns the tube's index, or -1.
-   */
   public flickerOneTube(): number {
-    const segs = this.carBuilder.lightSegs;
-    const COLD = 0x8cc2ff;
-    const ok = segs.map((l, i) => i).filter((i) =>
-      segs[i].m.visible &&
-      segs[i].mat.color.getHex() !== COLD &&
-      Math.abs(segs[i].m.getWorldPosition(this.tmpVec1).x - this.camera.position.x) <= 9
-    );
-    if (!ok.length) return -1;
-    const i = ok[Math.floor(this.random('cosmetic') * ok.length)];
-    this.tubeFlicker = { i, until: this.GT + GameEngine.TUBE_FLICKER_S };
-    audioEngine.thirdRailSpark();
-    this.emitVisualCue('[Overhead ballast spark]', 2.0);
-    return i;
+    return engineAtmosphere.flickerOneTube(this, GameEngine.TUBE_FLICKER_S);
+  }
+
+  /**
+   * Resume an on-record Campaign Act II or Act III checkpoint saved from a prior Story Mode ride.
+   * Restores route, seed, sanity, suspicion, accuracy, and trials, and keeps the ride on-record.
+   */
+  public resumeFromCheckpoint(cp: CampaignCheckpoint) {
+    routeManager.setRoute(cp.routeId);
+    this.freePlay = false;
+    this.nightmare = cp.nightmare;
+    this.startChapter = 1; // keep on-record (practice.chapter stays 1)
+    practice.chapter = 1;
+    practice.debugRun = this.debug;
+    this.newGame(cp.rideSeed);
+    this.rideId = cp.rideId;
+    this.san = cp.san;
+    this.sus = cp.sus;
+    this.peak = cp.peak;
+    this.interventions = cp.interventions;
+    this.acc = { ...cp.acc };
+    this.trials = cp.trials.map((tr) => ({ ...tr }));
+    this.lastShownChapterIndex = cp.chapter - 1;
+    evp.hasRecorder = true; // recorder already obtained by Act II/III
+    this.startSegment(cp.segIdx);
+    this.setHint(`Resumed Chapter ${cp.chapter === 2 ? 'II' : 'III'} from ${cp.stationLabel}.`, 4.0);
+    this.notifyUI();
+  }
+
+  private executeScriptedEncounter(enc: ScriptedEncounterDef) {
+    const reduced = settings.effectsReduced();
+    if (enc.passengerMissable) {
+      witnessPassengerMissable(enc.passengerMissable, { freePlay: this.freePlay });
+    }
+    this.emitVisualCue(enc.cue, 2.6, 'ambient');
+    switch (enc.effect) {
+      case 'outer_echo':
+        audioEngine.distantGangwayRattle(-0.65, { x: -16, y: 1.5, z: -2.4 });
+        break;
+      case 'glass_hum':
+        audioEngine.spatialTone(186, 1.3, 0.025, { x: 2.5, y: 1.4, z: -1.5 }, 0.35, 'sine');
+        break;
+      case 'mirror_pass':
+        if (!reduced && !this.carBuilder.passingTrain.active) {
+          this.carBuilder.passingTrain.start();
+          audioEngine.passingTrain(PassingTrain.duration(this.speed || this.topSpeed));
+        }
+        break;
+      case 'relay_chime':
+        audioEngine.spatialTone(659, 0.55, 0.03, { x: -11.5, y: 2.1, z: -1.4 }, -0.6, 'triangle');
+        break;
+      case 'haven_fan':
+        audioEngine.spatialTone(92, 1.4, 0.022, { x: 0, y: 2.4, z: -2.0 }, 0, 'sine');
+        break;
+      case 'unscheduled_groan':
+        audioEngine.bulkheadKnock(0.45, { x: 11.2, y: 1.4, z: 0 });
+        break;
+      case 'blackout_footstep':
+        if (!reduced) this.flickerOneTube();
+        audioEngine.distantFootstep(-0.55, { x: -8.5, y: 0.2, z: 0 });
+        break;
+      case 'chorus_glance':
+        for (const s of this.carBuilder.strangers) {
+          s.twitchTimer = 0.6;
+        }
+        audioEngine.whisper(1.4);
+        break;
+      case 'metro_bleed':
+        audioEngine.distantGangwayRattle(0.7, { x: 14, y: 1.6, z: -2.4 });
+        break;
+      case 'strap_sway':
+        audioEngine.bulkheadKnock(-0.4, { x: -7.5, y: 2.0, z: 0.3 });
+        break;
+      case 'voicemail_cut':
+        audioEngine.spatialTone(440, 0.32, 0.028, { x: 10.5, y: 1.5, z: 0.6 }, 0.5, 'sine');
+        break;
+      case 'trestle_parallel':
+        audioEngine.distantGangwayRattle(0.0, { x: 0, y: 1.2, z: 3.4 });
+        break;
+    }
   }
 
   private planAnomalies(seg: SegmentDef) {
@@ -1595,6 +1645,8 @@ export class GameEngine {
       return;
     }
 
+    this.stopDwellElapsed = 0;
+    this.passengerScheduler.onArriveStop(seg.stop);
     const rec = this.scoreSegment();
 
     if (seg.final) {
@@ -1791,6 +1843,23 @@ export class GameEngine {
     this.sched(2.0, () => audioEngine.setBedLevel(0.18, 2.4));
     this.startCutscene('haven', () => {
       this.addSanity(SAN.haven, 'Safe Haven');
+      if (!this.freePlay && !offRecord()) {
+        saveCampaignCheckpoint({
+          chapter: 2,
+          segIdx: 5, // Stop 6b unscheduled approach into Act II
+          routeId: routeManager.routeId,
+          nightmare: this.nightmare,
+          rideSeed: this.rideSeed,
+          rideId: this.rideId,
+          san: this.san,
+          sus: this.sus,
+          peak: this.peak,
+          interventions: this.interventions,
+          acc: { ...this.acc },
+          trials: [...this.trials],
+          stationLabel: routeManager.getStopName(6),
+        });
+      }
       this.setSub('<em>You get back on with them.</em>', 2.0);
       this.sched(1.0, () => {
         if (this.phase === 'end') return;
@@ -1828,283 +1897,35 @@ export class GameEngine {
    * pool has been used; then that pool starts over, but never with the line just asked.
    */
   public pickMaskLine(pool: MaskDialogue[]): MaskDialogue {
-    const unused = pool.filter((l) => (!l.needsSus || this.sus > 0) && !this.maskUsed.has(l.line));
-    let candidates = unused;
-    if (!candidates.length) {
-      pool.forEach((l) => this.maskUsed.delete(l.line));
-      candidates = pool.filter((l) => (!l.needsSus || this.sus > 0) && l.line !== this.maskLast);
-      if (!candidates.length) candidates = pool;
-    }
-    const pick = shuffle(candidates, () => this.random('dialogue'))[0];
-    this.maskUsed.add(pick.line);
-    this.maskLast = pick.line;
-    return pick;
+    return engineMaskAndParents.pickMaskLine(this, pool);
   }
 
   public startMaskCheck() {
-    const t = this.tier;
-    const poolIdx = t === 0 ? 0 : t <= 2 ? 1 : 2;
-    const L = this.pickMaskLine(MASK_DIALOGUES[poolIdx]);
-    const p = this.carBuilder.parents[L.who];
-    if (!p.frozen) p.force = true;
-
-    this.say(L.who, L.line, 3.6);
-    audioEngine.blip();
-
-    const opts = shuffle([
-      { txt: L.calm, val: 'calm' },
-      { txt: L.off[0], val: 'off' },
-      { txt: L.off[1], val: 'off' },
-    ], () => this.random('dialogue'));
-
-    const win = (t >= 2 ? 5.0 : 6.5) + (this.isTouch ? 0.5 : 0);
-
-    const stopLabel = this.seg ? `${this.seg.stop}${this.seg.b ? 'b' : ''}` : String(this.bandStop);
-    const parentName = p.label;
-
-    this.presentChoice({
-      items: opts,
-      window: win,
-      glitch: [0, 0.1, 0.25, 0.4][t],
-      reshuffle: t >= 2,
-      onPick: (val, _rt, pickedTxt) => {
-        if (!val) {
-          this.addSus(SUS.timeout, 'Ignored your parents', p);
-          this.addSanity(SAN.timeout, 'Mask hesitation');
-          this.say(L.who, '\u2026Hello? You spacing out?', 2.8);
-          this.releaseParent(p);
-          if (!this.freePlay) {
-            this.rideCollector.addDecision({
-              kind: 'mask',
-              stop: stopLabel,
-              prompt: `${parentName} asked: "${L.line}"`,
-              choice: 'No response (timed out)',
-              outcome: 'Raised suspicion and lost sanity',
-              correct: false,
-              t: this.GT,
-            });
-          }
-        } else if (val === 'calm') {
-          this.say(L.who, ['Good.', 'Okay, good.', 'Alright.'][Math.floor(this.random('dialogue') * 3)], 2.2);
-          this.releaseParent(p);
-          if (!this.freePlay) {
-            this.rideCollector.addDecision({
-              kind: 'mask',
-              stop: stopLabel,
-              prompt: `${parentName} asked: "${L.line}"`,
-              choice: pickedTxt || L.calm,
-              outcome: 'Composure held',
-              correct: true,
-              t: this.GT,
-            });
-          }
-        } else {
-          this.addSus(SUS.maskFail, 'Off response during mask check', p);
-          this.addSanity(SAN.maskFail, 'Mask slip');
-          this.say(
-            L.who,
-            ['Why would you say that?', 'What\u2019s gotten into you?', 'Don\u2019t talk like that.'][Math.floor(this.random('dialogue') * 3)],
-            2.8
-          );
-          this.releaseParent(p);
-          if (!this.freePlay) {
-            this.rideCollector.addDecision({
-              kind: 'mask',
-              stop: stopLabel,
-              prompt: `${parentName} asked: "${L.line}"`,
-              choice: pickedTxt || L.off[0],
-              outcome: 'Mask slip (+Suspicion, -Sanity)',
-              correct: false,
-              t: this.GT,
-            });
-          }
-        }
-      },
-    });
+    return engineMaskAndParents.startMaskCheck(this);
   }
 
   private releaseParent(p: PersonObject) {
-    p.force = false;
-    p.holdUntil = this.GT + 0.5;
-    p.until = this.GT + 0.5;
+    return engineMaskAndParents.releaseParent(this, p);
   }
 
   private triggerConcernedIntervention() {
-    this.intervening = true;
-    this.interventions++;
-    this.carBuilder.parents.forEach((p) => {
-      if (!p.frozen) p.force = true;
-    });
-
-    this.sched(0, () => this.say(0, 'Hey. Look at me for a second.', 2.6));
-    this.sched(2.7, () => this.say(1, 'You\u2019ve been acting strange since we got on.', 3.0));
-    this.sched(5.9, () => this.say(0, 'Just sit back and breathe, okay? We\u2019re almost there.', 3.0));
-    this.sched(8.4, () => {
-      this.intervening = false;
-      this.harder = 2;
-      this.carBuilder.parents.forEach((p) => this.releaseParent(p));
-      this.addSanity(SAN.intervention, 'Concerned intervention');
-      this.sus = 40;
-      const stopNum = this.seg ? this.seg.stop : 1;
-      this.susLog.push({ t: this.GT, n: -20, reason: 'Concerned intervention', stop: stopNum });
-      if (!this.freePlay) {
-        this.rideCollector.addEvent({
-          kind: 'suspicion',
-          t: this.GT,
-          stop: String(stopNum),
-          title: 'Parents intervened',
-          detail: 'Suspicion reached threshold; checks tightened for two stretches',
-          tone: 'bad',
-        });
-      }
-      this.notifyUI();
-    });
+    return engineMaskAndParents.triggerConcernedIntervention(this);
   }
 
   public startRestraintMoment() {
-    this.activeEcho = null;
-    evp.lower();
-    polaroidManager.setViewfinder(false);
-    const toggleHold = settings.get().holdInteractionMode === 'toggle';
-    this.restraint = {
-      t: 0,
-      started: false,
-      wait: 0,
-      dur: 15,
-      failed: false,
-      beats: 0,
-      grace: 0,
-    };
-    this.setHint(
-      toggleHold
-        ? this.isTouch
-          ? 'Tap the button to hold steady. Don\u2019t react.'
-          : 'Press Space to latch hold. Don\u2019t react.'
-        : this.isTouch
-        ? 'Hold the button. Don\u2019t let go. Don\u2019t react.'
-        : 'Hold Space. Don\u2019t let go. Don\u2019t react.',
-      6.0
-    );
-    this.notifyUI();
+    return engineMaskAndParents.startRestraintMoment(this);
   }
 
   private updateRestraint(dt: number) {
-    const R = this.restraint;
-    if (!R) return;
-
-    if (R.grace > 0) {
-      R.grace -= dt;
-      if (!this.flagHeld) return;
-    }
-
-    if (!R.started) {
-      R.wait += dt;
-      if (this.flagHeld) {
-        R.started = true;
-      } else if (R.wait > 5.0) {
-        this.endRestraint(false, 'You couldn\u2019t keep it together');
-      }
-      return;
-    }
-
-    if (!this.flagHeld && R.t < R.dur) {
-      this.endRestraint(false, 'You let go');
-      return;
-    }
-
-    R.t += dt;
-    this.dim = Math.max(0.4, Math.min(1, 1 - R.t / 6));
-
-    const beat = (at: number, fn: () => void) => {
-      if (R.t >= at && R.beats < at) {
-        R.beats = at;
-        fn();
-      }
-    };
-
-    beat(1.5, () => {
-      const mom = this.carBuilder.parents[0];
-      mom.frozen = true;
-      mom.eyes.forEach((e) => e.scale.set(2.2, 2.2, 1.8));
-      setMaterialColor(mom.skMat, 0xdfd9ce);
-      if (mom.phone) mom.phone.visible = false;
-    });
-    beat(4.0, () => this.setSub('<b>Dad:</b> No. We\u2019re not getting off. You know that.', 3.2));
-    beat(7.0, () => {
-      this.carBuilder.strangers.forEach((s) => (s.g.visible = false));
-      this.carBuilder.crowd.forEach((c) => (c.g.visible = false));
-      audioEngine.whisper(3.0);
-    });
-    beat(10.5, () => this.setSub('<b>Mom</b> <em>(her mouth doesn\u2019t move)</em>: You can stop pretending.', 3.4));
-
-    if (R.t >= R.dur) {
-      this.endRestraint(true, 'Held');
-    }
+    return engineMaskAndParents.updateRestraint(this, dt);
   }
 
-  /**
-   * The ride's music (audio/rideMusic.ts): tell it where the ride is. It goes wrong by stop, steps
-   * back for the doors, announcements and the recorder, and has two planned silences: Greenpoint
-   * Av from the chapter card until the restraint is over (then the tune comes back minor), and
-   * the last stretch, which goes quiet well before Court Sq.
-   */
   private updateMusic(dt: number) {
-    const seg = this.seg;
-    const L = seg ? this.segLen(seg) : 0;
-    audioEngine.updateRideMusic(dt, {
-      stop: seg ? seg.stop : 1,
-      phase: this.phase,
-      approach: this.phase === 'ride' && !!seg && this.ts > L - 7,
-      announcing: !!this.paText && this.GT < this.paUntil,
-      listening: evp.raised || !!this.tapePlaying,
-      hush: !this.freePlay && !!seg && ((seg.restraint && !this.restraintDone) || (!!seg.final && this.ts > 0.35 * L)),
-      minor: !this.freePlay && this.restraintDone && !!seg && seg.stop >= 11,
-    });
+    return engineAtmosphere.updateMusic(this, dt);
   }
 
   private endRestraint(ok: boolean, why: string) {
-    this.restraint = null;
-    // The restraint says "don't let go", so the hold is usually still down when it ends. Let it go
-    // here, or it carries on as a flag on whatever you're looking at (a false flag you never made).
-    // A key still held only sends repeats, which don't flag; a fresh press of F does.
-    this.flagHeld = false;
-    this.flagProg = 0;
-    this.restraintDone = true;
-    this.restraintOK = ok;
-    this.restraintWhy = ok ? 'Held' : why;
-    this.dim = 1;
-
-    const liveId = (id: string) => this.active.some((a) => a.id === id && a.at !== null);
-    if (!liveId('momface')) {
-      const mom = this.carBuilder.parents[0];
-      mom.frozen = false;
-      mom.eyes.forEach((e) => e.scale.set(1, 1, 1));
-      setMaterialColor(mom.skMat, mom.skin);
-    }
-    if (!liveId('empty')) {
-      this.carBuilder.strangers.forEach((s) => (s.g.visible = true));
-    }
-
-    if (ok) {
-      this.addSanity(SAN.restraintOK, 'Restraint held');
-      this.setSub('<em>The lights come back. Everyone is where they were.</em>', 3.0);
-    } else {
-      this.addSus(15, 'Lost your composure during the restraint moment', this.carBuilder.parents[1]);
-      this.addSanity(SAN.restraintFail, 'Restraint failed');
-      this.setSub('<em>You flinch. Dad sees it.</em>', 3.0);
-    }
-    if (!this.freePlay) {
-      this.rideCollector.addDecision({
-        kind: 'restraint',
-        stop: this.seg ? `${this.seg.stop}${this.seg.b ? 'b' : ''}` : '11',
-        prompt: 'Restraint moment (Stop 11)',
-        choice: ok ? 'Held steady' : 'Broke composure',
-        outcome: ok ? 'Composure maintained (+Sanity)' : `${why} (+Suspicion, -Sanity)`,
-        correct: ok,
-        t: this.GT,
-      });
-    }
-    this.notifyUI();
+    return engineMaskAndParents.endRestraint(this, ok, why);
   }
 
   // False Stop Trial
@@ -2278,7 +2099,11 @@ export class GameEngine {
     this.lastRideReport = report;
     saveRideReport(report);
 
-    // Career achievements evaluation
+    // Ride completed: clear any active mid-campaign checkpoint and stage 3D epilogue vignette
+    if (!offRecord()) clearCampaignCheckpoint();
+    this.endingVignette.start(this.resolvedEnding.id);
+
+    // Career achievements evaluation (16 milestones)
     if (this.peak === 0) {
       unlockAchievement('iron_composure');
     }
@@ -2288,11 +2113,40 @@ export class GameEngine {
     if (this.acc.correct > 0) {
       unlockAchievement('first_anomaly');
     }
+    if (this.restraintDone && this.restraintOK) {
+      unlockAchievement('restraint_iron');
+    }
+    if (this.nightmare) {
+      unlockAchievement('nightmare_survivor');
+    }
+    if (this.acc.fp === 0) {
+      unlockAchievement('zero_false_flags');
+    }
+    if (this.trials.length === 0) {
+      unlockAchievement('no_traps');
+    }
+    if (countDiscoveredEchoes(loadEchoArchive()) >= ECHOES.length) {
+      unlockAchievement('echo_collector');
+    }
+    if (getWitnessedPassengerCount() >= PASSENGER_IDS.length) {
+      unlockAchievement('full_manifest');
+    }
     // "Documented" as the Case Files count it (caught at least once), not merely seen.
     const archive = this.psychLog?.archive ?? {};
     const documentedCount = Object.values(archive).filter((rec) => entryState(rec) === 'documented').length;
     if (documentedCount >= 6) {
       unlockAchievement('master_archivist');
+    }
+    const routesSeen = new Set<string>();
+    for (const rec of Object.values(archive)) {
+      rec?.routes?.forEach((r) => routesSeen.add(r));
+    }
+    if (routesSeen.has('G') && routesSeen.has('L') && routesSeen.has('7')) {
+      unlockAchievement('all_lines_rider');
+    }
+    const endingsArchive = loadEndingsArchive();
+    if (ENDING_IDS.every((id) => !!endingsArchive[id])) {
+      unlockAchievement('all_endings');
     }
 
     if (this.onReportReady) {
@@ -2384,6 +2238,15 @@ export class GameEngine {
       this.camera.rotation.set(this.pitch, this.yaw, this.camera.rotation.z);
       this.updateTrial(dt);
       this.applyLighting();
+    } else if (this.phase === 'end' && !this.freePlay) {
+      this.endingVignette.update(
+        dt,
+        this.camera,
+        this.scene,
+        this.carBuilder.carLights,
+        settings.effectsReduced()
+      );
+      this.carBuilder.updateLightPool(this.camera.position, dt);
     } else if (this.phase !== 'haven' && this.phase !== 'menu') {
       this.updateCar(dt);
     } else if (this.phase === 'menu') {
@@ -2969,6 +2832,49 @@ export class GameEngine {
       this.ambientCallbacks,
     );
 
+    // Synchronize 3D Web Audio listener to the player camera pose
+    audioEngine.updateListener(
+      this.camera.position.x,
+      this.camera.position.y,
+      this.camera.position.z,
+      this.yaw,
+      this.pitch
+    );
+
+    // Recurring passenger observation tracking (Passenger Dossier)
+    if (this.phase === 'ride' || this.phase === 'stop') {
+      const pid = passengerIdForTid(this.gazeTid);
+      if (pid && !this.observedPassengersThisRide.has(pid)) {
+        this.observedPassengersThisRide.add(pid);
+        const obs = observePassenger(pid, { freePlay: this.freePlay });
+        if (obs.totalDiscovered >= PASSENGER_IDS.length) {
+          unlockAchievement('full_manifest');
+        }
+      }
+    }
+
+    // Dynamic station dwell boarding/alighting motion for scheduled adjacent/crowd riders
+    if (this.phase === 'stop' && this.doorOpen > 0.2) {
+      this.stopDwellElapsed += dt;
+      const emptyCarActive = this.active.some((a) => a.id === 'empty' && a.at !== null);
+      this.passengerScheduler.updateDwell(
+        dt,
+        Math.min(1, this.stopDwellElapsed / 4.2),
+        [...this.carBuilder.crowd, ...this.carBuilder.carAPassengers, ...this.carBuilder.carCPassengers],
+        { freePlay: this.freePlay, emptyCarActive }
+      );
+    }
+
+    // Scripted Encounter Director (12 GDD atmospheric beats with >= 8s braking clearance)
+    if (this.phase === 'ride' && seg && !this.freePlay && !this.tutorial && !this.cutsceneActive) {
+      const timeUntilBraking = this.segLen(seg) - TD - this.ts;
+      this.encounterDirector.update(this.ts, {
+        reducedEffects: settings.effectsReduced(),
+        timeUntilBraking,
+        onTrigger: (enc) => this.executeScriptedEncounter(enc),
+      });
+    }
+
     const watcher = this.carBuilder.parents.find((p) => p.facing);
 
     // Visible reactions check
@@ -3203,80 +3109,11 @@ export class GameEngine {
   }
 
   private updateParents(dt: number, active: boolean) {
-    if (this.freePlay) return;
-    this.carBuilder.parents.forEach((p) => {
-      if (p.frozen) {
-        p.facing = false;
-        return;
-      }
-      const other = this.carBuilder.parents[1 - (p.i || 0)];
-      if (p.force) {
-        p.mode = 'player';
-      } else if (this.GT >= (p.until || 0)) {
-        if (p.mode === 'player') {
-          if (this.GT >= (p.holdUntil || 0)) {
-            p.mode = this.random('parents') < 0.6 ? 'phone' : 'other';
-            p.until = this.GT + (4 + this.random('parents') * 5);
-          }
-        } else if (active && other.mode !== 'player' && this.random('parents') < 0.6 + 0.1 * this.tier + (this.nightmare ? NIGHTMARE.glance : 0)) {
-          p.mode = 'player';
-          p.until = this.GT + (1.6 + this.random('parents') * 1.6) * (this.nightmare ? NIGHTMARE.watchHold : 1);
-        } else {
-          const modes = ['phone', 'phone', 'other', 'down'] as const;
-          p.mode = modes[Math.floor(this.random('parents') * modes.length)];
-          p.until = this.GT + (3 + this.random('parents') * 4) - this.tier * 0.6;
-          if (p.mode === 'down') p.downSide = this.random('parents') < 0.5 ? -1 : 1;
-        }
-      }
-
-      let ty = 0;
-      let tp = 0.55;
-      const routeMap = this.carBuilder.maps[0];
-      const checkingMap = p.i === 1 && p.mode !== 'player' && this.GT < this.dadMapLookUntil && routeMap;
-      if (checkingMap) {
-        routeMap.mesh.getWorldPosition(this.tmpVec2);
-        [ty, tp] = this.aimLocal(p, this.tmpVec2);
-      } else if (p.mode === 'player') {
-        [ty, tp] = this.aimLocal(p, this.camera.position);
-      } else if (p.mode === 'other') {
-        other.head.getWorldPosition(this.tmpVec2);
-        [ty, tp] = this.aimLocal(p, this.tmpVec2);
-      } else if (p.mode === 'down') {
-        this.tmpVec2.set((p.downSide || 1) * 9, 1.3, -0.4);
-        [ty, tp] = this.aimLocal(p, this.tmpVec2);
-      } else {
-        ty = p.i ? -0.12 : 0.12;
-        tp = 0.6;
-      }
-
-      ty = Math.max(-1.35, Math.min(1.35, ty));
-      const k = 1 - Math.exp(-5 * dt);
-      p.yaw = (p.yaw || 0) + (ty - (p.yaw || 0)) * k;
-      p.pitch = (p.pitch || 0.5) + (tp - (p.pitch || 0.5)) * k;
-      p.head.rotation.set(p.pitch, p.yaw, 0);
-
-      if (p.phone) p.phone.visible = p.mode === 'phone' && !checkingMap;
-      const [py, pp] = this.aimLocal(p, this.camera.position);
-      const [fy, fp] = this.nightmare ? [NIGHTMARE.facingYaw, NIGHTMARE.facingPitch] : [0.22, 0.25];
-      p.facing = p.mode === 'player' && Math.abs((p.yaw || 0) - py) < fy && Math.abs((p.pitch || 0) - pp) < fp;
-    });
+    return engineMaskAndParents.updateParents(this, dt, active);
   }
 
   private updateCutsceneDadLook(checkingMap: boolean, blend: number) {
-    const dad = this.carBuilder.parents[1];
-    const head = dad.head.rotation;
-    let yaw = dad.yaw ?? 0;
-    let pitch = dad.pitch ?? 0.5;
-    const routeMap = this.carBuilder.maps[0];
-    if (checkingMap && routeMap) {
-      routeMap.mesh.getWorldPosition(this.tmpVec2);
-      [yaw, pitch] = this.aimLocal(dad, this.tmpVec2);
-      yaw = Math.max(-1.35, Math.min(1.35, yaw));
-    }
-    // Only move the rendered pose. The normal parent mode, gaze and timers stay frozen.
-    head.y += (yaw - head.y) * blend;
-    head.x += (pitch - head.x) * blend;
-    if (dad.phone) dad.phone.visible = dad.mode === 'phone' && !checkingMap;
+    return engineMaskAndParents.updateCutsceneDadLook(this, checkingMap, blend);
   }
 
   private updateStrangers() {

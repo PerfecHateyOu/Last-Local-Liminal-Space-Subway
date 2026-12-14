@@ -121,6 +121,8 @@ export const PROGRESS_KEYS = [
   'gtrain-achievements',
   'gtrain-echoes',
   'gtrain-ride-reports',
+  'gtrain-campaign-checkpoint',
+  'gtrain-passengers',
 ];
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) =>
@@ -315,5 +317,7 @@ export function savedProgress(): string[] {
     ...n(count(read('gtrain-achievements')), 'badge', 'badges'),
     ...n(count(read('gtrain-echoes')), 'Echo', 'Echoes'),
     ...n(count(read('gtrain-ride-reports')), 'ride report', 'ride reports'),
+    ...n(count(read('gtrain-passengers')), 'passenger dossier', 'passenger dossiers'),
+    ...(read('gtrain-campaign-checkpoint') ? ['1 campaign checkpoint'] : []),
   ];
 }
