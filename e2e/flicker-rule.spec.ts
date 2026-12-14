@@ -1,7 +1,4 @@
-// The flicker rule (design doc): the door tick is the only thing that takes the whole car to dark
-// or flickers it. Single-tube flickers and Nightmare bulbs touch one tube at a time. The slow dim
-// during the Restraint moment and per sanity tier is allowed, but it must be gradual: never near
-// zero and never flickering. Adapted from the GPT-Astra rebuild's door-tick-flicker spec.
+// Door ticks affect only platform door tubes. The cabin lighting must stay steady.
 import { test, expect } from './game';
 
 test.use({ skipIntro: true });
@@ -12,23 +9,25 @@ const READ = `G.applyLighting(); return {
   tubesOff: G.carBuilder.lightSegs.map((l, i) => (l.m.visible ? -1 : i)).filter((i) => i >= 0),
 };`;
 
-test.describe('Flicker rule: only the door tick darkens the whole car', () => {
-  test('the door tick takes every car light to zero, and only while it lasts', async ({ game }) => {
+test.describe('Flicker rule: no whole-car blackout', () => {
+  test('only the four platform door tubes blink during a full-effects tick', async ({ game }) => {
     const r = await game(`
+      window.__S.set({ screenEffects: 'full' });
       G.flickerUntil = -1; G.tubeFlicker = null; G.bulbOut = [];
       const before = (() => { ${READ} })();
       G.flickerUntil = G.GT + 0.16;
       const during = (() => { ${READ} })();
       G.flickerUntil = -1;
       const after = (() => { ${READ} })();
-      return { before, during, after, tubes: G.carBuilder.lightSegs.length };
+      return { before, during, after };
     `);
     expect(r.before.car.length).toBeGreaterThan(2);
     expect(r.before.car.every((v: number) => v > 0.3)).toBe(true);
     expect(r.before.tubesOff).toEqual([]);
-    expect(r.during.car.every((v: number) => v === 0)).toBe(true);
-    expect(r.during.hemi).toBeLessThan(0.1);
-    expect(r.during.tubesOff).toHaveLength(r.tubes);
+    expect(r.during.car).toEqual(r.before.car);
+    expect(r.during.hemi).toEqual(r.before.hemi);
+    // Platform side of Car B at x = ±7.86 and ±2.62. No adjacent car tubes.
+    expect(r.during.tubesOff).toEqual([3, 7, 11, 15]);
     expect(r.after).toEqual(r.before);
   });
 

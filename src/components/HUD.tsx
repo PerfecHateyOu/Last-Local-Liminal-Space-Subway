@@ -473,8 +473,13 @@ export const HUD: React.FC<HUDProps> = ({
       )}
 
       {/* Contextual Hint & Visual Audio Cues stacked cleanly so wrapped hints never collide with cues */}
-      {((G.hintText && G.GT < G.hintUntil) || (visualAudioCues && G.visualCueText && G.GT < G.visualCueUntil)) && (
+      {(G.doorTickCaption || (G.hintText && G.GT < G.hintUntil) || (visualAudioCues && G.visualCueText && G.GT < G.visualCueUntil)) && (
         <div className="pointer-events-none absolute left-1/2 top-40 sm:top-28 -translate-x-1/2 max-w-[90vw] flex flex-col items-center gap-1.5">
+          {G.doorTickCaption && (
+            <div role="status" data-testid="door-tick-caption" className="rounded bg-black/90 px-3 py-1 text-cream">
+              [Door lights blink once]
+            </div>
+          )}
           {G.hintText && G.GT < G.hintUntil && (
             <div className="px-3.5 py-1.5 rounded bg-black/80 border border-white/10 text-cream text-xs sm:text-sm text-center shadow-md transit-sign-flicker-subtle">
               {G.hintText}

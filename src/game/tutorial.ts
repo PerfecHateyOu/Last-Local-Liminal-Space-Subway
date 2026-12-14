@@ -7,7 +7,7 @@
  *      away). Here, and only here, the game says whether you got it, and says the real ride won't.
  *   3. Don't show it: Mom watches you, then asks you something; answer like nothing's wrong.
  *   4. Read the doors: a real stop (the doors open after the chime), then the two ticks of a
- *      False Stop (doors before the chime ends; one hard flicker on arrival). Same timings as the
+ *      False Stop (doors before the chime ends; door lights blink once on arrival). Same timings as the
  *      ride (arrive() in gameState).
  *
  * It runs on the first ride (nothing in `gtrain-tutorial` yet) and again from the title screen's
@@ -216,7 +216,7 @@ export class Tutorial {
     };
     beat(1.5, 1, 'A real stop', 'Listen: the chime plays, and the doors open after it finishes.', 'none');
     beat(7, 2, 'A False Stop', 'Now the doors open before the chime finishes. That’s the tick.', 'doors');
-    beat(12.5, 3, 'A False Stop', 'Or the lights flicker once, hard, as the train arrives. That’s the other tick.', 'flicker');
+    beat(12.5, 3, 'A False Stop', 'Or the lights above the doors blink once as the train arrives. That’s the other tick.', 'flicker');
     G.sched(18.5, () => {
       if (this.step !== 'doors') return;
       this.doorBeat = 4;

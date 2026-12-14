@@ -96,7 +96,8 @@ test.describe('Wave 1 Milestone D — Equivalent Visual Audio Cues & Reduced Eff
       // Verify false-stop flicker gameplay tell still executes under reduced effects
       G.flickerUntil = G.GT + 0.16;
       G.applyLighting();
-      const darkDuringDoorTick = G.carBuilder.carLights.every((l) => l.intensity === 0);
+      const steadyDoorCue = G.doorTickCaption && G.carBuilder.carLights.every((l) => l.intensity > 0)
+        && G.carBuilder.lightSegs.filter(l => l.doorTube).every(l => l.m.visible);
       G.flickerUntil = -1;
       G.applyLighting();
       return {
@@ -105,7 +106,7 @@ test.describe('Wave 1 Milestone D — Equivalent Visual Audio Cues & Reduced Eff
         uiScale: document.documentElement.style.getPropertyValue('--ui-scale'),
         effectiveShake: window.__S.effectiveShakeScale(),
         effectiveBob: window.__S.effectiveBobScale(),
-        darkDuringDoorTick,
+        steadyDoorCue,
       };
     `);
     expect(effectsCheck).toEqual({
@@ -114,7 +115,7 @@ test.describe('Wave 1 Milestone D — Equivalent Visual Audio Cues & Reduced Eff
       uiScale: '1.2',
       effectiveShake: 0,
       effectiveBob: 0,
-      darkDuringDoorTick: true,
+      steadyDoorCue: true,
     });
     const sub = page.getByTestId('hud-subtitle');
     await expect(sub).toBeVisible();

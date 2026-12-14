@@ -84,7 +84,7 @@ export const ReportScreen: React.FC<ReportScreenProps> = ({ engine, runs, onPlay
           ? 'The tell: the doors opened early, and the announcement lied.'
           : 'The tell: the doors opened early, with no announcement.'
         : r.tick === 'flicker'
-        ? 'The tell: the lights flickered as you pulled in.'
+        ? 'The tell: the lights above the doors blinked as you pulled in.'
         : '';
     if (r.mislead) t += ' Mom said it was your transfer. She was wrong. The doors weren\u2019t.';
     if (r.bait) t += ' Mom said "This is us." She was wrong. The lights weren\u2019t.';
