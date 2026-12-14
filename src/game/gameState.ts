@@ -2208,7 +2208,10 @@ export class GameEngine {
       return;
     }
 
+    // A short cue can expire between HUD samples, including during stepped updates.
+    const captionWasVisible = this.doorTickCaption;
     this.GT += dt;
+    if (captionWasVisible && !this.doorTickCaption) this.notifyUI();
     this.runSched();
     this.updateMusic(dt);
 

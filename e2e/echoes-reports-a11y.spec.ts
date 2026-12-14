@@ -113,6 +113,9 @@ test.describe('Echoes, Post-Ride Reports & Expanded Accessibility E2E', () => {
     const anomTab = cf.getByRole('tab', { name: /Anomalies/ });
     await anomTab.focus();
     await page.keyboard.press('ArrowRight');
+    await expect(cf.getByRole('tab', { name: /Riders/ })).toBeFocused();
+    await expect(cf.getByTestId('cf-passengers-panel')).toBeVisible();
+    await page.keyboard.press('ArrowRight');
     await expect(cf.getByRole('tab', { name: /Echoes/ })).toBeFocused();
     await expect(cf.getByTestId('echo-card-expired_transfer')).toHaveAttribute('data-discovered', 'true');
 
