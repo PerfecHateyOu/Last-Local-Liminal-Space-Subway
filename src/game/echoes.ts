@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { offRecord } from './practice';
 import { safeReadJson, safeWriteJson } from './saveManager';
+import { t, type TranslationCatalog } from '../i18n';
 
 export type EchoCategory = 'belonging' | 'memory' | 'maintenance' | 'incident';
 export type EchoPropKind = 'card' | 'paper' | 'tag' | 'scratch' | 'watch' | 'mitten' | 'bag';
@@ -77,11 +78,26 @@ export const ECHO_TID_PREFIX = 'echo:';
 export const ECHO_INTERACT_DIST = 3.8;
 
 export const ECHO_CATEGORY_LABELS: Record<EchoCategory, string> = {
-  belonging: 'Abandoned Belonging',
-  memory: 'Passenger Memory',
-  maintenance: 'Maintenance Record',
-  incident: 'Transit Incident',
+  belonging: t('echoes.categories.belonging'),
+  memory: t('echoes.categories.memory'),
+  maintenance: t('echoes.categories.maintenance'),
+  incident: t('echoes.categories.incident'),
 };
+
+type EchoId = keyof TranslationCatalog['echoes']['items'];
+
+function echoDef(
+  id: EchoId,
+  spec: Omit<EchoDef, 'id' | 'title' | 'where' | 'body'>
+): EchoDef {
+  return {
+    id,
+    title: t(`echoes.items.${id}.title`),
+    where: t(`echoes.items.${id}.where`),
+    body: t(`echoes.items.${id}.body`),
+    ...spec,
+  };
+}
 
 /**
  * Initial collection of 13 unique Echoes across Cars A (4), B (5), and C (4).
@@ -90,179 +106,127 @@ export const ECHO_CATEGORY_LABELS: Record<EchoCategory, string> = {
  */
 export const ECHOES: readonly EchoDef[] = [
   // --- CAR B (Mid — 5 Echoes) ---
-  {
-    id: 'expired_transfer',
-    title: 'Expired Transfer',
+  echoDef('expired_transfer', {
     category: 'belonging',
     carIndex: 1,
     carLabel: 'Car B',
-    where: 'Wedged into the near-side seat seam',
-    body: 'A yellow MetroCard wrapped in a strip of masking tape reading FOR THE LAST ONE. The magnetic stripe is rubbed down to bare plastic, stamped 11:47 PM at Hoyt–Schermerhorn.',
     position: [3.6, 0.48, 1.34],
     rotationY: 0.25,
     propKind: 'card',
     colorHex: 0xc9a646,
-  },
-  {
-    id: 'doodled_map',
-    title: 'Doodled Crosstown Map',
+  }),
+  echoDef('doodled_map', {
     category: 'memory',
     carIndex: 1,
     carLabel: 'Car B',
-    where: 'Under the forward Car B bench',
-    body: 'A page torn from a spiral notebook. The G line is drawn as a closed loop with no terminals. In the margin, written twice in blue ballpoint: "it is not a loop if you know which doors open early."',
     position: [-6.8, 0.03, 1.12],
     rotationY: -0.4,
     propKind: 'paper',
     colorHex: 0xd9d2be,
-  },
-  {
-    id: 'diner_receipt',
-    title: 'Myrtle–Willoughby Receipt',
+  }),
+  echoDef('diner_receipt', {
     category: 'memory',
     carIndex: 1,
     carLabel: 'Car B',
-    where: 'Stuck to the floor near the rear stanchion',
-    body: 'Thermal paper curled at the edges: two coffees, one slice of pie, cash paid. Timestamped 6:52 AM on the same date you boarded—hours after this train left the platform.',
     position: [7.8, 0.025, 0.88],
     rotationY: 0.6,
     propKind: 'paper',
     colorHex: 0xe3decb,
-  },
-  {
-    id: 'scratched_glass',
-    title: 'Scratched Bulkhead Panel',
+  }),
+  echoDef('scratched_glass', {
     category: 'incident',
     carIndex: 1,
     carLabel: 'Car B',
-    where: 'Etched beside the rear Car B bulkhead',
-    body: 'Fine grooves cut into the steel frame with a house key: COUNT THE STOPS. DO NOT COUNT THE ONES THAT SAY NOTHING. Underneath sit twelve neat tally marks—and a thirteenth scratched straight through.',
     position: [11.74, 1.32, 0.94],
     rotationY: -Math.PI / 2,
     propKind: 'scratch',
     colorHex: 0xaab4ad,
-  },
-  {
-    id: 'stopped_watch',
-    title: 'Stopped Wristwatch',
+  }),
+  echoDef('stopped_watch', {
     category: 'belonging',
     carIndex: 1,
     carLabel: 'Car B',
-    where: 'Resting by the forward Car B bulkhead ledge',
-    body: 'A brushed-steel watch with a stretched expansion band. Both hands are jammed at 11:52, though the second hand still twitches against the pin whenever the brakes take hold.',
     position: [-11.72, 1.05, -0.92],
     rotationY: Math.PI / 2,
     propKind: 'watch',
     colorHex: 0xb7b2a2,
-  },
+  }),
 
   // --- CAR A (Lead — 4 Echoes) ---
-  {
-    id: 'child_mitten',
-    title: 'One Child’s Mitten',
+  echoDef('child_mitten', {
     category: 'belonging',
     carIndex: 0,
     carLabel: 'Car A',
-    where: 'Left on the Car A window ledge',
-    body: 'Red wool, damp from tunnel condensation. Sewn inside the cuff is a faded laundry tag: DANIEL. Its match is nowhere in the car, and the bench beneath it is bone dry.',
     position: [-15.6, 0.96, 1.4],
     rotationY: 0.35,
     propKind: 'mitten',
     colorHex: 0x9b3e36,
-  },
-  {
-    id: 'conductors_log',
-    title: 'Conductor’s Trip Sheet',
+  }),
+  echoDef('conductors_log', {
     category: 'maintenance',
     carIndex: 0,
     carLabel: 'Car A',
-    where: 'Tucked beside the lead operator cab door',
-    body: 'An NYCT Midnight Shift trip sheet dated three years ahead. Final handwritten line: "11:47 PM out of Hoyt. Eight seated in B-car. Do not acknowledge the ninth if the intercom cuts out."',
     position: [-28.28, 1.24, -0.82],
     rotationY: Math.PI / 2,
     propKind: 'paper',
     colorHex: 0xd7cfb8,
-  },
-  {
-    id: 'signal_work_order',
-    title: 'Signal Inspection Tag',
+  }),
+  echoDef('signal_work_order', {
     category: 'maintenance',
     carIndex: 0,
     carLabel: 'Car A',
-    where: 'Wedged under the forward Car A bench',
-    body: 'A grease-smudged Maintenance of Way tag from Track G-2: "Relay room inspected Classon to Bedford–Nostrand. All block signals green. Crew reported station chimes where no platform exists on blueprints."',
     position: [-25.8, 0.03, -1.12],
     rotationY: -0.25,
     propKind: 'tag',
     colorHex: 0xc29e4a,
-  },
-  {
-    id: 'service_advisory',
-    title: 'Torn Service Notice',
+  }),
+  echoDef('service_advisory', {
     category: 'incident',
     carIndex: 0,
     carLabel: 'Car A',
-    where: 'Peeled onto the Car A gangway bulkhead',
-    body: 'A laminated yellow flyer: LATE NIGHT G SERVICE DELAYS DUE TO SIGNAL WORK. The bottom half is torn off; across the back in red grease pencil: THE SIGNALS ARE FINE. THE PLATFORMS ARE MOVING.',
     position: [-10.72, 1.36, 0.92],
     rotationY: -Math.PI / 2,
     propKind: 'tag',
     colorHex: 0xc8a349,
-  },
+  }),
 
   // --- CAR C (Rear — 4 Echoes) ---
-  {
-    id: 'photo_strip',
-    title: 'Photo Booth Strip',
+  echoDef('photo_strip', {
     category: 'memory',
     carIndex: 2,
     carLabel: 'Car C',
-    where: 'Tucked along the Car C window sill',
-    body: 'Four black-and-white frames of a family of three smiling in winter coats. In every frame the child looks past the curtain at someone behind the lens. In the fourth frame, the bench behind them is empty.',
     position: [15.2, 0.96, -1.4],
     rotationY: -0.2,
     propKind: 'card',
     colorHex: 0xd6d1c4,
-  },
-  {
-    id: 'abandoned_backpack',
-    title: 'Half-Zipped School Bag',
+  }),
+  echoDef('abandoned_backpack', {
     category: 'belonging',
     carIndex: 2,
     carLabel: 'Car C',
-    where: 'Leaning against the Car C rear bulkhead',
-    body: 'A scuffed navy backpack left upright on the floor. Inside: a folded Queens transit map, a dead phone, and a lined sheet folded into quarters reading IF MOM SAYS THIS IS US, CHECK THE DOORS FIRST.',
     position: [28.18, 0.2, 0.86],
     rotationY: -0.45,
     propKind: 'bag',
     colorHex: 0x35495e,
-  },
-  {
-    id: 'river_ticket_stubs',
-    title: 'River-Soaked Ticket Stubs',
+  }),
+  echoDef('river_ticket_stubs', {
     category: 'incident',
     carIndex: 2,
     carLabel: 'Car C',
-    where: 'Dropped beside the Car C gangway threshold',
-    body: 'A damp cluster of paper stubs smelling faintly of brackish water from Newtown Creek. Every stub is stamped for the same midnight local out of Hoyt–Schermerhorn—different dates, same seat.',
     position: [11.8, 0.03, -0.86],
     rotationY: 0.4,
     propKind: 'paper',
     colorHex: 0xbcb7a5,
-  },
-  {
-    id: 'trestle_memo',
-    title: 'Pulaski Trestle Memo',
+  }),
+  echoDef('trestle_memo', {
     category: 'maintenance',
     carIndex: 2,
     carLabel: 'Car C',
-    where: 'Taped beside the rear Car C operator cab',
-    body: 'An internal Transit Authority memo marked DO NOT POST: "Night crews crossing the open span before 21 St report a third track running parallel in the fog. No third track exists on the 1933 Crosstown survey."',
     position: [28.28, 1.26, -0.82],
     rotationY: -Math.PI / 2,
     propKind: 'paper',
     colorHex: 0xcfc7b0,
-  },
+  }),
 ];
 
 export const ECHO_IDS: readonly string[] = ECHOES.map((e) => e.id);

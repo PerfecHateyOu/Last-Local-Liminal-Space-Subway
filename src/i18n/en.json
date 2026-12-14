@@ -1,0 +1,181 @@
+{
+  "endings": {
+    "secret_mask": {
+      "title": "The Unbroken Mask",
+      "badge": "[SECRET: THE UNBROKEN MASK]",
+      "narrative": "At {terminus}, Mom takes your hand on the escalator. “You can stop pretending now,” she says, not looking at you. “We saw it too.”",
+      "summary": "The whole ride without a single visible reaction (peak Suspicion 0)."
+    },
+    "eternal_commute": {
+      "title": "The Eternal Commute",
+      "badge": "[LOOP: THE ETERNAL COMMUTE]",
+      "narrative": "The doors open. The sign says {origin}. Mom stands up and smooths her coat. “This is us,” she says.",
+      "summary": "Stepped off at {bait}, or let too much of yourself slip away (Sanity Retained under 30%)."
+    },
+    "signal_archivist": {
+      "title": "Midnight Terminal",
+      "badge": "[BRANCH: SIGNAL ARCHIVIST]",
+      "narrative": "You descend past the rusted chain-link gate into {terminus}’s abandoned lower level. The microcassette recorder crackles to life on its own in the damp darkness. A calm dispatcher voice speaks through the hiss: “Track 4 clear. All units hold position.” The loop is broken.",
+      "summary": "Followed the static down the side stairs, with tapes in hand, most anomalies caught, and your composure intact."
+    },
+    "skyward_void": {
+      "title": "Skyward Catwalk",
+      "badge": "[BRANCH: SKYWARD VOID]",
+      "narrative": "You break away through the emergency door and climb until there is open air. Below you, the sodium lights of the city glow in eerie silence, completely empty. Behind you, the train rumbles into the dark tunnel—its cars completely hollow.",
+      "summary": "Pushed through the emergency door after holding firm through the restraint, without a single False Stop or intervention."
+    },
+    "dawn_horizon": {
+      "title": "Dawn Horizon",
+      "badge": "[BRANCH: DAWN HORIZON]",
+      "narrative": "The doors open at {terminus} onto daylight that shouldn’t reach this platform. Dad squints and says nothing. For once, neither do you.",
+      "summary": "Stayed with your parents after holding firm through the restraint, with the conductor on tape and most of yourself intact."
+    },
+    "exposed": {
+      "title": "Exposed",
+      "badge": "[TERMINAL: EXPOSED]",
+      "narrative": "You made it to {terminus}. Dad keeps a firm, unyielding grip on your shoulder all the way up the stairs into the street. Nobody says a single word.",
+      "summary": "Your parents stepped in."
+    },
+    "collapse": {
+      "title": "Disoriented Collapse",
+      "badge": "[COLLAPSE: DISORIENTED]",
+      "narrative": "You made it to {terminus}. Mom doesn’t let go of your sleeve until you’re outside on {street}. You have no memory of the last three stops.",
+      "summary": "Stepped off at a False Stop."
+    },
+    "civilian_extraction": {
+      "title": "Civilian Extraction",
+      "badge": "[STANDARD: EXTRACTION]",
+      "narrative": "You made it to {terminus}. Your parents push through the turnstiles, already arguing about where to eat in {area}.",
+      "summary": "An ordinary arrival."
+    }
+  },
+  "echoes": {
+    "categories": {
+      "belonging": "Abandoned Belonging",
+      "memory": "Passenger Memory",
+      "maintenance": "Maintenance Record",
+      "incident": "Transit Incident"
+    },
+    "items": {
+      "expired_transfer": {
+        "title": "Expired Transfer",
+        "where": "Wedged into the near-side seat seam",
+        "body": "A yellow MetroCard wrapped in a strip of masking tape reading FOR THE LAST ONE. The magnetic stripe is rubbed down to bare plastic, stamped 11:47 PM at Hoyt–Schermerhorn."
+      },
+      "doodled_map": {
+        "title": "Doodled Crosstown Map",
+        "where": "Under the forward Car B bench",
+        "body": "A page torn from a spiral notebook. The G line is drawn as a closed loop with no terminals. In the margin, written twice in blue ballpoint: \"it is not a loop if you know which doors open early.\""
+      },
+      "diner_receipt": {
+        "title": "Myrtle–Willoughby Receipt",
+        "where": "Stuck to the floor near the rear stanchion",
+        "body": "Thermal paper curled at the edges: two coffees, one slice of pie, cash paid. Timestamped 6:52 AM on the same date you boarded—hours after this train left the platform."
+      },
+      "scratched_glass": {
+        "title": "Scratched Bulkhead Panel",
+        "where": "Etched beside the rear Car B bulkhead",
+        "body": "Fine grooves cut into the steel frame with a house key: COUNT THE STOPS. DO NOT COUNT THE ONES THAT SAY NOTHING. Underneath sit twelve neat tally marks—and a thirteenth scratched straight through."
+      },
+      "stopped_watch": {
+        "title": "Stopped Wristwatch",
+        "where": "Resting by the forward Car B bulkhead ledge",
+        "body": "A brushed-steel watch with a stretched expansion band. Both hands are jammed at 11:52, though the second hand still twitches against the pin whenever the brakes take hold."
+      },
+      "child_mitten": {
+        "title": "One Child’s Mitten",
+        "where": "Left on the Car A window ledge",
+        "body": "Red wool, damp from tunnel condensation. Sewn inside the cuff is a faded laundry tag: DANIEL. Its match is nowhere in the car, and the bench beneath it is bone dry."
+      },
+      "conductors_log": {
+        "title": "Conductor’s Trip Sheet",
+        "where": "Tucked beside the lead operator cab door",
+        "body": "An NYCT Midnight Shift trip sheet dated three years ahead. Final handwritten line: \"11:47 PM out of Hoyt. Eight seated in B-car. Do not acknowledge the ninth if the intercom cuts out.\""
+      },
+      "signal_work_order": {
+        "title": "Signal Inspection Tag",
+        "where": "Wedged under the forward Car A bench",
+        "body": "A grease-smudged Maintenance of Way tag from Track G-2: \"Relay room inspected Classon to Bedford–Nostrand. All block signals green. Crew reported station chimes where no platform exists on blueprints.\""
+      },
+      "service_advisory": {
+        "title": "Torn Service Notice",
+        "where": "Peeled onto the Car A gangway bulkhead",
+        "body": "A laminated yellow flyer: LATE NIGHT G SERVICE DELAYS DUE TO SIGNAL WORK. The bottom half is torn off; across the back in red grease pencil: THE SIGNALS ARE FINE. THE PLATFORMS ARE MOVING."
+      },
+      "photo_strip": {
+        "title": "Photo Booth Strip",
+        "where": "Tucked along the Car C window sill",
+        "body": "Four black-and-white frames of a family of three smiling in winter coats. In every frame the child looks past the curtain at someone behind the lens. In the fourth frame, the bench behind them is empty."
+      },
+      "abandoned_backpack": {
+        "title": "Half-Zipped School Bag",
+        "where": "Leaning against the Car C rear bulkhead",
+        "body": "A scuffed navy backpack left upright on the floor. Inside: a folded Queens transit map, a dead phone, and a lined sheet folded into quarters reading IF MOM SAYS THIS IS US, CHECK THE DOORS FIRST."
+      },
+      "river_ticket_stubs": {
+        "title": "River-Soaked Ticket Stubs",
+        "where": "Dropped beside the Car C gangway threshold",
+        "body": "A damp cluster of paper stubs smelling faintly of brackish water from Newtown Creek. Every stub is stamped for the same midnight local out of Hoyt–Schermerhorn—different dates, same seat."
+      },
+      "trestle_memo": {
+        "title": "Pulaski Trestle Memo",
+        "where": "Taped beside the rear Car C operator cab",
+        "body": "An internal Transit Authority memo marked DO NOT POST: \"Night crews crossing the open span before 21 St report a third track running parallel in the fog. No third track exists on the 1933 Crosstown survey.\""
+      }
+    }
+  },
+  "psychLog": {
+    "adswap": {
+      "title": "The Misprint",
+      "note": "One letter in an overhead ad changed while you weren’t looking. Small enough to doubt."
+    },
+    "sticker": {
+      "title": "Window Residue",
+      "note": "Something appeared on the glass between stops. Nobody saw it get there."
+    },
+    "lighttemp": {
+      "title": "The Cold Panel",
+      "note": "One ceiling tube turned a hospital blue. It lit the same car. It didn’t feel like the same car."
+    },
+    "stare": {
+      "title": "The Man Across the Aisle",
+      "note": "He stopped blinking. He didn’t look away when you did."
+    },
+    "mapstop": {
+      "title": "Route Map Error",
+      "note": "The strip map disagreed with itself. Sometimes it lists Hollow St. There is no Hollow St."
+    },
+    "adcolor": {
+      "title": "Color Drift",
+      "note": "An ad’s background changed between glances. The words stayed exactly where they were."
+    },
+    "moved": {
+      "title": "The Relocated Passenger",
+      "note": "A standing passenger was at the far doors without crossing the car. No one saw them walk."
+    },
+    "extra": {
+      "title": "The Additional Passenger",
+      "note": "A silent rider sat at the far end. They didn’t board at any stop you remember."
+    },
+    "nearword": {
+      "title": "Warped Copy",
+      "note": "An ad rearranged itself into words that were meant for you."
+    },
+    "faceturn": {
+      "title": "The Woman on Your Bench",
+      "note": "Her head turned further than a neck allows. She wanted to see your reaction."
+    },
+    "momface": {
+      "title": "Mom, Fixed",
+      "note": "Her face set into an expression that wasn’t hers, pupils wide. She kept talking as if nothing had changed."
+    },
+    "dadanswer": {
+      "title": "Dad, Answering",
+      "note": "He replied to something you only thought."
+    },
+    "empty": {
+      "title": "The Empty Car",
+      "note": "Every stranger was gone at once. Your parents didn’t mention it."
+    }
+  }
+}

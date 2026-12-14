@@ -28,6 +28,7 @@ export type EndingId =
 export type ExitChoice = 'escalators' | 'lower_level' | 'surface_hatch';
 
 import { fillRoute } from './routeText';
+import { t } from '../i18n';
 
 export interface EndingDefinition {
   id: EndingId;
@@ -62,79 +63,26 @@ export interface EndingSummary {
 /** Composure threshold for the quieter endings: half the intervention threshold. */
 export const COMPOSED_PEAK = SUS.intervene / 2;
 
+function endingDef(id: EndingId, priority: number): EndingDefinition {
+  return {
+    id,
+    priority,
+    title: t(`endings.${id}.title`),
+    badge: t(`endings.${id}.badge`),
+    narrative: t(`endings.${id}.narrative`),
+    summary: t(`endings.${id}.summary`),
+  };
+}
+
 export const ENDINGS: Record<EndingId, EndingDefinition> = {
-  secret_mask: {
-    id: 'secret_mask',
-    priority: 1,
-    title: 'The Unbroken Mask',
-    badge: '[SECRET: THE UNBROKEN MASK]',
-    narrative:
-      'At {terminus}, Mom takes your hand on the escalator. “You can stop pretending now,” she says, not looking at you. “We saw it too.”',
-    summary: 'The whole ride without a single visible reaction (peak Suspicion 0).',
-  },
-  eternal_commute: {
-    id: 'eternal_commute',
-    priority: 2,
-    title: 'The Eternal Commute',
-    badge: '[LOOP: THE ETERNAL COMMUTE]',
-    narrative:
-      'The doors open. The sign says {origin}. Mom stands up and smooths her coat. “This is us,” she says.',
-    summary: 'Stepped off at {bait}, or let too much of yourself slip away (Sanity Retained under 30%).',
-  },
-  signal_archivist: {
-    id: 'signal_archivist',
-    priority: 3,
-    title: 'Midnight Terminal',
-    badge: '[BRANCH: SIGNAL ARCHIVIST]',
-    narrative:
-      'You descend past the rusted chain-link gate into {terminus}’s abandoned lower level. The microcassette recorder crackles to life on its own in the damp darkness. A calm dispatcher voice speaks through the hiss: “Track 4 clear. All units hold position.” The loop is broken.',
-    summary: 'Followed the static down the side stairs, with tapes in hand, most anomalies caught, and your composure intact.',
-  },
-  skyward_void: {
-    id: 'skyward_void',
-    priority: 4,
-    title: 'Skyward Catwalk',
-    badge: '[BRANCH: SKYWARD VOID]',
-    narrative:
-      'You break away through the emergency door and climb until there is open air. Below you, the sodium lights of the city glow in eerie silence, completely empty. Behind you, the train rumbles into the dark tunnel—its cars completely hollow.',
-    summary: 'Pushed through the emergency door after holding firm through the restraint, without a single False Stop or intervention.',
-  },
-  dawn_horizon: {
-    id: 'dawn_horizon',
-    priority: 5,
-    title: 'Dawn Horizon',
-    badge: '[BRANCH: DAWN HORIZON]',
-    narrative:
-      'The doors open at {terminus} onto daylight that shouldn’t reach this platform. Dad squints and says nothing. For once, neither do you.',
-    summary: 'Stayed with your parents after holding firm through the restraint, with the conductor on tape and most of yourself intact.',
-  },
-  exposed: {
-    id: 'exposed',
-    priority: 6,
-    title: 'Exposed',
-    badge: '[TERMINAL: EXPOSED]',
-    narrative:
-      'You made it to {terminus}. Dad keeps a firm, unyielding grip on your shoulder all the way up the stairs into the street. Nobody says a single word.',
-    summary: 'Your parents stepped in.',
-  },
-  collapse: {
-    id: 'collapse',
-    priority: 7,
-    title: 'Disoriented Collapse',
-    badge: '[COLLAPSE: DISORIENTED]',
-    narrative:
-      'You made it to {terminus}. Mom doesn’t let go of your sleeve until you’re outside on {street}. You have no memory of the last three stops.',
-    summary: 'Stepped off at a False Stop.',
-  },
-  civilian_extraction: {
-    id: 'civilian_extraction',
-    priority: 8,
-    title: 'Civilian Extraction',
-    badge: '[STANDARD: EXTRACTION]',
-    narrative:
-      'You made it to {terminus}. Your parents push through the turnstiles, already arguing about where to eat in {area}.',
-    summary: 'An ordinary arrival.',
-  },
+  secret_mask: endingDef('secret_mask', 1),
+  eternal_commute: endingDef('eternal_commute', 2),
+  signal_archivist: endingDef('signal_archivist', 3),
+  skyward_void: endingDef('skyward_void', 4),
+  dawn_horizon: endingDef('dawn_horizon', 5),
+  exposed: endingDef('exposed', 6),
+  collapse: endingDef('collapse', 7),
+  civilian_extraction: endingDef('civilian_extraction', 8),
 };
 
 export const ENDING_IDS = (Object.keys(ENDINGS) as EndingId[]).sort((a, b) => ENDINGS[a].priority - ENDINGS[b].priority);

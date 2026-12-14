@@ -13,6 +13,7 @@
 import { offRecord } from './practice';
 import { safeReadJson, safeWriteJson } from './saveManager';
 import type { StopLogRecord } from '../types';
+import { t, type TranslationCatalog } from '../i18n';
 
 export interface PsychEntryDef {
   title: string;
@@ -21,73 +22,31 @@ export interface PsychEntryDef {
   note: string;
 }
 
+type PsychEntryId = keyof TranslationCatalog['psychLog'];
+
+function psychEntry(id: PsychEntryId, tier: number): PsychEntryDef {
+  return {
+    title: t(`psychLog.${id}.title`),
+    tier,
+    note: t(`psychLog.${id}.note`),
+  };
+}
+
 /** One entry per anomaly id in the catalog (anomalyManager.ts), in catalog order. */
 export const PSYCH_ENTRIES: Record<string, PsychEntryDef> = {
-  adswap: {
-    title: 'The Misprint',
-    tier: 0,
-    note: 'One letter in an overhead ad changed while you weren’t looking. Small enough to doubt.',
-  },
-  sticker: {
-    title: 'Window Residue',
-    tier: 0,
-    note: 'Something appeared on the glass between stops. Nobody saw it get there.',
-  },
-  lighttemp: {
-    title: 'The Cold Panel',
-    tier: 0,
-    note: 'One ceiling tube turned a hospital blue. It lit the same car. It didn’t feel like the same car.',
-  },
-  stare: {
-    title: 'The Man Across the Aisle',
-    tier: 0,
-    note: 'He stopped blinking. He didn’t look away when you did.',
-  },
-  mapstop: {
-    title: 'Route Map Error',
-    tier: 1,
-    note: 'The strip map disagreed with itself. Sometimes it lists Hollow St. There is no Hollow St.',
-  },
-  adcolor: {
-    title: 'Color Drift',
-    tier: 1,
-    note: 'An ad’s background changed between glances. The words stayed exactly where they were.',
-  },
-  moved: {
-    title: 'The Relocated Passenger',
-    tier: 1,
-    note: 'A standing passenger was at the far doors without crossing the car. No one saw them walk.',
-  },
-  extra: {
-    title: 'The Additional Passenger',
-    tier: 1,
-    note: 'A silent rider sat at the far end. They didn’t board at any stop you remember.',
-  },
-  nearword: {
-    title: 'Warped Copy',
-    tier: 2,
-    note: 'An ad rearranged itself into words that were meant for you.',
-  },
-  faceturn: {
-    title: 'The Woman on Your Bench',
-    tier: 2,
-    note: 'Her head turned further than a neck allows. She wanted to see your reaction.',
-  },
-  momface: {
-    title: 'Mom, Fixed',
-    tier: 3,
-    note: 'Her face set into an expression that wasn’t hers, pupils wide. She kept talking as if nothing had changed.',
-  },
-  dadanswer: {
-    title: 'Dad, Answering',
-    tier: 3,
-    note: 'He replied to something you only thought.',
-  },
-  empty: {
-    title: 'The Empty Car',
-    tier: 3,
-    note: 'Every stranger was gone at once. Your parents didn’t mention it.',
-  },
+  adswap: psychEntry('adswap', 0),
+  sticker: psychEntry('sticker', 0),
+  lighttemp: psychEntry('lighttemp', 0),
+  stare: psychEntry('stare', 0),
+  mapstop: psychEntry('mapstop', 1),
+  adcolor: psychEntry('adcolor', 1),
+  moved: psychEntry('moved', 1),
+  extra: psychEntry('extra', 1),
+  nearword: psychEntry('nearword', 2),
+  faceturn: psychEntry('faceturn', 2),
+  momface: psychEntry('momface', 3),
+  dadanswer: psychEntry('dadanswer', 3),
+  empty: psychEntry('empty', 3),
 };
 
 export const PSYCH_IDS = Object.keys(PSYCH_ENTRIES);

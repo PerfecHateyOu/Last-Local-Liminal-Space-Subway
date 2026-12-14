@@ -26,7 +26,7 @@ This folder (`public/models/characters/`) holds 3D character models exported fro
 
 4. **Drop the File Here**:
    - Save directly into `public/models/characters/`.
-   - Match the filename to `manifest.json` (e.g. `character_mom.glb`, `character_dad.glb`, `character_mta.glb`, `character_coat.glb`, etc.).
+   - Match the filename to `manifest.json` (e.g. `mom.glb`, `dad.glb`, `passenger_mta.glb`, `passenger_coat.glb`, etc.).
    - Alternatively, add custom model mappings in `public/models/characters/manifest.json`.
 
 ---
