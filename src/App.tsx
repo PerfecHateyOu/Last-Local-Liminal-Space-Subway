@@ -88,6 +88,7 @@ function hudNeedsLiveRefresh(G: GameEngine, paBoardOpen = false): boolean {
     !!G.restraint ||
     G.debug ||
     G.GT < G.hintUntil ||
+    G.doorTickCaption ||
     G.GT < G.visualCueUntil ||
     G.GT - G.notedT < 0.7 ||
     !G.shutterReady || // the shutter button shows EJECTING until the print is out

@@ -207,7 +207,10 @@ export class Tutorial {
       });
       G.sched(at + 1.6, () => {
         if (this.step !== 'doors') return;
-        if (tick === 'flicker') G.flickerUntil = G.GT + 0.16;
+        if (tick === 'flicker') {
+          G.flickerUntil = G.GT + 0.16;
+          G.notifyUI();
+        }
         G.sched(0.35, () => audioEngine.chime());
         G.sched(0.35 + (tick === 'doors' ? 1.15 : 1.95), () => {
           if (this.step === 'doors') G.doorTarget = 1;
