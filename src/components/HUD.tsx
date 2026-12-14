@@ -531,8 +531,16 @@ export const HUD: React.FC<HUDProps> = ({
       {showChoices && choice && (
         <div
           data-testid="choice-bar"
+          style={G.hollow?.card ? { maxHeight: '85dvh', overflowY: 'auto', flexWrap: 'nowrap', flexDirection: 'column' } : undefined}
           className="absolute left-1/2 bottom-[max(1.25rem,env(safe-area-inset-bottom))] -translate-x-1/2 w-[min(calc(100vw-2rem-env(safe-area-inset-left)-env(safe-area-inset-right)),760px)] flex flex-wrap touch:flex-col short-land:flex-row gap-2.5 touch:gap-2 pointer-events-auto p-2 rounded-lg bg-black/85 border border-white/15 shadow-2xl transit-sign-flicker"
         >
+          {G.hollow?.card && (
+            <section data-testid="field-note" aria-live="polite"
+              className="w-full min-w-0 rounded border-l-4 border-g-line bg-paper px-4 py-3 text-paper-ink">
+              <h3 className="font-mono text-xs font-bold uppercase tracking-wider">{G.hollow.card.heading}</h3>
+              {G.hollow.card.lines.map(line => <p key={line} className="mt-1 text-sm leading-snug">{line}</p>)}
+            </section>
+          )}
           {/* Progress Time Bar */}
           {isFinite(choice.window) && (
             <div className="w-full h-1 bg-white/15 rounded-full overflow-hidden mb-1">

@@ -38,6 +38,7 @@ import { EarlyArrivalCue } from './earlyArrivalCue';
 import { DOOR_SLIDE } from '../graphics/astraCar';
 import { SubwayCarBuilder } from '../graphics/subwayCarBuilder';
 import { TrialBuilder } from '../graphics/trialBuilder';
+import { HollowStreet, type HollowBookmark } from './hollowStreet';
 import { AnomalyManager } from './anomalyManager';
 import { haptics } from './haptics';
 import { settings } from '../settings';
@@ -454,6 +455,7 @@ export class GameEngine {
    * II and III are practice runs that save nothing (see practice.ts). Kept across rides.
    */
   public startChapter = 1;
+  public hollow: HollowStreet | null = null;
   /** Game time until which each ceiling tube is out (Nightmare bulb flicker). */
   private bulbOut: number[] = [];
 
@@ -791,6 +793,7 @@ export class GameEngine {
   private earlyArrivalCue = new EarlyArrivalCue();
 
   public newGame(seed?: number) {
+    this.hollow = null;
     this.rideSeed = typeof seed === 'number' ? seed >>> 0 : ((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0) || 0x4c415354;
     this.rideId = `ride_${Date.now()}_${(this.rideSeed >>> 0).toString(36)}`;
     this.freePlayStopArrivedAt = 0;
@@ -1009,14 +1012,20 @@ export class GameEngine {
    * A new ride. `looped` is "Get back on" after The Eternal Commute: the same ride, but you've
    * been here before (no tutorial hint, and Dad's line lands as a repeat). Nothing else carries over.
    */
-  public startIntro(opts: { looped?: boolean; tutorial?: boolean } = {}) {
+  public startIntro(opts: { looped?: boolean; tutorial?: boolean; hollow?: true | HollowBookmark } = {}) {
     // Leaving the practice stretch (finished, skipped, or Restart from the pause menu).
     if (this.tutorial) {
       this.tutorial.cleanUp();
       this.tutorial = null;
       markTutorialSeen();
     }
-    this.newGame();
+    const retry = typeof opts.hollow === 'object' ? opts.hollow : null;
+    this.newGame(retry?.seed);
+    if (opts.hollow) {
+      this.freePlay = this.nightmare = false;
+      this.startChapter = 2;
+      this.hollow = new HollowStreet(this);
+    }
     this.looped = !!opts.looped;
     // Camera and route are per ride: a restart or Ride again starts with fresh film,
     // an empty album, the viewfinder down and the G route.
@@ -1068,9 +1077,22 @@ export class GameEngine {
       this.notifyUI();
       return;
     }
+    if (retry && this.hollow) {
+      this.hollow.restore(retry);
+      evp.hasRecorder = retry.recorder;
+      this.carBuilder.stA.setName(routeManager.getStopName(6));
+      this.lastShownChapterIndex = 2;
+      this.startSegment(5);
+      this.notifyUI();
+      return;
+    }
     audioEngine.startLastLocalAnnouncement();
     this.startCutscene('intro', () => {
       audioEngine.stopLastLocalAnnouncement(1.2);
+      if (this.hollow) {
+        this.hollow.bedford(() => this.startSegment(from));
+        return;
+      }
       this.startSegment(from);
       if (from > 0 && evp.hasRecorder) {
         this.sched(1.0, () =>
@@ -1528,7 +1550,7 @@ export class GameEngine {
           : f === 'crit'
           ? ['momface', 'dadanswer', 'empty'][Math.floor(this.random('anomalies') * 3)]
           : f;
-      const anom = this.anomalyMgr.createAnomaly(id, times[ti++]);
+      const anom = this.anomalyMgr.createAnomaly(id, times[ti++], !!this.hollow && !!seg.b);
       if (anom) {
         anom.tids.forEach((t) => this.usedTids.add(t));
         this.active.push(anom);
@@ -1704,9 +1726,15 @@ export class GameEngine {
         { txt: 'Stay on', val: 'stay' },
         { txt: 'Step off', val: 'off' },
       ],
-      window: win,
+      window: this.hollow ? Infinity : win,
       glitch: [0, 0.05, 0.2, 0.35][t],
-      onPick: (val) => this.resolveDoors(rec, val || 'stay'),
+      onPick: (val) => {
+        if (this.hollow && rec.b && val === 'stay') {
+          this.hollow.challenge(rec, () => this.resolveDoors(rec, 'stay'));
+        } else {
+          this.resolveDoors(rec, val || 'stay');
+        }
+      },
     });
   }
 
@@ -1822,6 +1850,15 @@ export class GameEngine {
   // Public so engineTrial's exit can hand back to the ride (visibility only; no behavior change).
   public departNext() {
     if (this.phase === 'end') return;
+    if (this.hollow && this.seg?.b) {
+      const rec = this.stopLog[this.stopLog.length - 1];
+      this.hollow.recap(rec, () => {
+        this.hollow = null;
+        this.departNext();
+      });
+      return;
+    }
+    if (this.hollow && this.seg?.type === 'haven') this.hollow.remember(evp.hasRecorder);
     this.setPA('Stand clear of the closing doors, please.', 3.0, { chime: false });
     const stop = this.seg?.stop;
     if (!this.freePlay && (stop === 3 || stop === 8) && !this.subHtml && this.currentCarIndex === 1) {
@@ -1860,12 +1897,16 @@ export class GameEngine {
           stationLabel: routeManager.getStopName(6),
         });
       }
-      this.setSub('<em>You get back on with them.</em>', 2.0);
-      this.sched(1.0, () => {
-        if (this.phase === 'end') return;
-        this.phase = 'stop';
-        this.departNext();
-      });
+      const board = () => {
+        this.setSub('<em>You get back on with them.</em>', 2.0);
+        this.sched(1.0, () => {
+          if (this.phase === 'end') return;
+          this.phase = 'stop';
+          this.departNext();
+        });
+      };
+      if (this.hollow) this.hollow.haven(board);
+      else board();
     });
   }
 
@@ -1984,7 +2025,7 @@ export class GameEngine {
     const C = this.choice;
     if (!C) return;
     this.choice = null;
-    const rt = C.window - C.left;
+    const rt = Number.isFinite(C.window) ? C.window - C.left : 0;
     const picked = i < 0 ? null : C.items[i];
     C.onPick(picked ? picked.val : null, rt, picked?.txt);
     this.notifyUI();

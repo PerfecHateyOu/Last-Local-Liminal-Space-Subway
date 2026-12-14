@@ -129,9 +129,9 @@ export class AnomalyManager {
       // Tier 1: Medium
       mapstop: {
         tier: 1,
-        make: () => {
+        make: (forceHollow) => {
           const m = cb.maps[Math.floor(this.random() * cb.maps.length)];
-          const v = this.random() < 0.6 ? 'extra' : 'color';
+          const v = forceHollow || this.random() < 0.6 ? 'extra' : 'color';
 
           return {
             tids: [m.tid],
@@ -320,10 +320,10 @@ export class AnomalyManager {
     });
   }
 
-  public createAnomaly(id: string, triggerTime: number): ActiveAnomaly | null {
+  public createAnomaly(id: string, triggerTime: number, forceHollow = false): ActiveAnomaly | null {
     const def = this.catalog[id];
     if (!def) return null;
-    const inst = def.make();
+    const inst = def.make(forceHollow);
     if (!inst) return null;
 
     return {
