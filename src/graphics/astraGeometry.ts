@@ -89,6 +89,7 @@ export class Parts {
    */
   batch(bakeAxis = true) {
     const bins = new Map<string, { material: THREE.Material; geometries: THREE.BufferGeometry[] }>();
+    const tempGeos = new Set<THREE.BufferGeometry>();
     for (const child of this.group.children) {
       if (!(child instanceof THREE.Mesh)) continue;
       const mat = child.material as THREE.Material;
@@ -102,8 +103,12 @@ export class Parts {
         if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') geo.deleteAttribute(attr);
       }
       bins.get(key)!.geometries.push(geo);
+      if (child.geometry !== cube && child.geometry !== panel) {
+        tempGeos.add(child.geometry);
+      }
     }
     this.group.clear();
+    tempGeos.forEach((g) => g.dispose());
     for (const data of bins.values()) {
       const geo = mergeGeometries(data.geometries, false);
       if (!geo) throw new Error('Incompatible subway geometry');

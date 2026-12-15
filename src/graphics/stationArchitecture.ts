@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three';
 import { t } from '../i18n';
+import { mergeStaticChildren } from './staticBatch';
 
 export type StationArchetype = 'hoyt' | 'local' | 'transfer' | 'terminus';
 
@@ -223,6 +224,8 @@ export function buildStationArchitecture(): StationArchitectureHandle {
   const hatchDoor = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.92, 1.94)), darkSteelMat);
   hatchDoor.position.set(0.8, 1.08, -2.125);
   terminusGroup.add(hatchDoor);
+  mergeStaticChildren(transferGroup, { trackedGeos: geos });
+  mergeStaticChildren(terminusGroup, { trackedGeos: geos });
   root.add(terminusGroup);
 
   const kits: Record<StationArchetype, THREE.Group> = {

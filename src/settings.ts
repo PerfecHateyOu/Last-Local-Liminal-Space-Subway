@@ -31,6 +31,8 @@ export interface Settings {
   gameVolume: number;
   /** The tune: the ride's music and the pause menu's (0–1). */
   musicVolume: number;
+  /** Fictional Emergency Alert System warning tone volume (0–1). */
+  easWarningVolume: number;
   /**
    * Screen tearing, breathing and the animated heartbeat trace. "system" follows the
    * device's reduced-motion setting.
@@ -46,6 +48,10 @@ export interface Settings {
   subtitleBackdrop: boolean;
   /** Show diegetic text cues for door chimes, passing trains, brakes, and distant knocks. */
   visualAudioCues: boolean;
+  /** Allow rapid ad/light flickers during Emergency Alert broadcasts (forced off when Screen effects is Reduced). */
+  easFlashingLights: boolean;
+  /** Display complete structured emergency broadcast captions with audio descriptors. */
+  easCompleteCaptions: boolean;
   /** Color vision accessibility palette & 3D color-separation support. */
   colorVisionMode: ColorVisionMode;
   /** Adjustable UI text scale multiplier (0.9–1.35). */
@@ -86,6 +92,8 @@ export const ACCESSIBILITY_DEFAULTS = {
   subtitleSize: 'normal' as SubtitleSize,
   subtitleBackdrop: true,
   visualAudioCues: false,
+  easFlashingLights: true,
+  easCompleteCaptions: true,
   colorVisionMode: 'none' as ColorVisionMode,
   uiTextScale: 1,
   highContrast: false,
@@ -98,6 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   invertY: false,
   gameVolume: 1,
   musicVolume: 1,
+  easWarningVolume: 0.85,
   ...ACCESSIBILITY_DEFAULTS,
   graphicsQuality: 'auto',
   fullscreenOnBoard: true,
@@ -123,6 +132,7 @@ export const PROGRESS_KEYS = [
   'gtrain-ride-reports',
   'gtrain-campaign-checkpoint',
   'gtrain-passengers',
+  'gtrain-eas',
 ];
 
 const clamp = (v: unknown, lo: number, hi: number, d: number) =>
@@ -136,12 +146,15 @@ function sanitize(raw: any): Settings {
     invertY: typeof raw.invertY === 'boolean' ? raw.invertY : d.invertY,
     gameVolume: clamp(raw.gameVolume, 0, 1, d.gameVolume),
     musicVolume: clamp(raw.musicVolume, 0, 1, d.musicVolume),
+    easWarningVolume: clamp(raw.easWarningVolume, 0, 1, d.easWarningVolume),
     screenEffects: ['system', 'full', 'reduced'].includes(raw.screenEffects) ? raw.screenEffects : d.screenEffects,
     cameraShake: clamp(raw.cameraShake, 0, 1, d.cameraShake),
     headBob: clamp(raw.headBob, 0, 1, d.headBob),
     subtitleSize: ['normal', 'large', 'xlarge'].includes(raw.subtitleSize) ? raw.subtitleSize : d.subtitleSize,
     subtitleBackdrop: typeof raw.subtitleBackdrop === 'boolean' ? raw.subtitleBackdrop : d.subtitleBackdrop,
     visualAudioCues: typeof raw.visualAudioCues === 'boolean' ? raw.visualAudioCues : d.visualAudioCues,
+    easFlashingLights: typeof raw.easFlashingLights === 'boolean' ? raw.easFlashingLights : d.easFlashingLights,
+    easCompleteCaptions: typeof raw.easCompleteCaptions === 'boolean' ? raw.easCompleteCaptions : d.easCompleteCaptions,
     colorVisionMode: ['none', 'protanopia', 'deuteranopia', 'tritanopia'].includes(raw.colorVisionMode)
       ? raw.colorVisionMode
       : d.colorVisionMode,
@@ -237,6 +250,11 @@ class SettingsStore {
     return this.effectsReduced() ? 0 : this.value.headBob;
   }
 
+  /** True when EAS rapid flashing/flickering is permitted (off when Screen effects is Reduced or toggle off). */
+  public effectiveEasFlashing(): boolean {
+    return !this.effectsReduced() && this.value.easFlashingLights;
+  }
+
   public systemPrefersReduced(): boolean {
     return this.systemReduced;
   }
@@ -318,6 +336,7 @@ export function savedProgress(): string[] {
     ...n(count(read('gtrain-echoes')), 'Echo', 'Echoes'),
     ...n(count(read('gtrain-ride-reports')), 'ride report', 'ride reports'),
     ...n(count(read('gtrain-passengers')), 'passenger dossier', 'passenger dossiers'),
+    ...n(count((read('gtrain-eas') as { fragments?: object } | null)?.fragments), 'EAS broadcast fragment', 'EAS broadcast fragments'),
     ...(read('gtrain-campaign-checkpoint') ? ['1 campaign checkpoint'] : []),
   ];
 }

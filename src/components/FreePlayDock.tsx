@@ -26,6 +26,7 @@ import type {
   FreePlayWeather,
 } from '../game/freePlayController';
 import { ObservationDeck } from './ObservationDeck';
+import { EAS_VARIANTS, EAS_VARIANT_IDS } from '../game/easManager';
 
 interface FreePlayDockProps {
   engine: GameEngine;
@@ -266,6 +267,57 @@ export const FreePlayDock: React.FC<FreePlayDockProps> = ({
             >
               {ctrl.ambientHorrorEnabled ? 'On' : 'Off'}
             </button>
+          </div>
+
+          {/* Emergency Alert System (EAS) Sandbox Trigger */}
+          <div className="pt-2 border-t border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <span className="font-mono text-3xs font-bold uppercase tracking-[0.12em] text-bad-pale">
+                  Emergency Alert (EAS)
+                </span>
+                <span className="block text-3xs text-dim">
+                  Trigger Civil Emergency or any regional broadcast variant
+                </span>
+              </div>
+              {engine.easDirector.isActive() && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    engine.triggerFreePlayEas(null);
+                    onUpdate();
+                  }}
+                  className="h-7 px-2.5 rounded border border-bad-hi/60 bg-bad/20 text-bad-pale font-mono text-3xs font-bold uppercase tracking-wider hover:bg-bad/30 transition-colors cursor-pointer"
+                >
+                  Clear Alert
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1" role="group" aria-label="Emergency Alert variants">
+              {EAS_VARIANT_IDS.map((id) => {
+                const v = EAS_VARIANTS[id];
+                const active = engine.easDirector.isActive() && engine.easDirector.variantId === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      engine.triggerFreePlayEas(active ? null : id);
+                      onUpdate();
+                    }}
+                    className={`h-8 px-2 rounded border text-left text-3xs font-semibold truncate transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-bad/30 border-bad-hi text-white font-bold'
+                        : 'bg-white/5 border-white/10 text-cream/85 hover:border-white/30'
+                    }`}
+                    title={`${v.title} — ${v.concept}`}
+                  >
+                    {v.title}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Observation Deck: atmospheric presets, complete scene pin/recall & controls reference */}

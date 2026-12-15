@@ -87,7 +87,7 @@ export const HUD: React.FC<HUDProps> = ({
   }, [hudShown]);
   // Key hints: on for the whole of your first ride (nothing finished on this device yet), and for
   // the first minute of later rides; then they fade. Settings can turn them off.
-  const { showHints, debugOverlay, subtitleSize, subtitleBackdrop, visualAudioCues, holdInteractionMode, keyBindings } = useSettings();
+  const { showHints, debugOverlay, subtitleSize, subtitleBackdrop, visualAudioCues, easCompleteCaptions, holdInteractionMode, keyBindings } = useSettings();
   const toggleHold = holdInteractionMode === 'toggle';
   const camKey = formatKeyCode(keyBindings.camera);
   const evpKey = formatKeyCode(keyBindings.evp);
@@ -437,6 +437,57 @@ export const HUD: React.FC<HUDProps> = ({
         </div>
       )}
 
+      {/* Emergency Alert System (EAS) Complete Caption Panel — zero backdrop-blur, high contrast */}
+      {easCompleteCaptions && G.easDirector.isActive() && (() => {
+        const cap = G.easDirector.getActiveCaption();
+        if (!cap) return null;
+        const isAmber = cap.ledMode === 'eas_amber';
+        return (
+          <div
+            data-testid="eas-caption-banner"
+            data-eas-phase={cap.phase}
+            role="status"
+            aria-live="assertive"
+            className={`pointer-events-none absolute z-30 left-1/2 top-24 sm:top-20 -translate-x-1/2 w-[min(92vw,34rem)] rounded border px-3.5 py-2.5 shadow-[0_10px_28px_rgba(0,0,0,0.78)] ${
+              subtitleBackdrop
+                ? isAmber
+                  ? 'bg-[#171106]/95 border-warn/75 text-cream'
+                  : 'bg-[#190808]/95 border-bad-hi/80 text-cream'
+                : isAmber
+                ? 'bg-[#171106]/82 border-warn/60 text-cream'
+                : 'bg-[#190808]/82 border-bad-hi/65 text-cream'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 pb-1 border-b border-white/12">
+              <span
+                className={`font-mono text-3xs font-black uppercase tracking-[0.14em] ${
+                  isAmber ? 'text-warn-hi' : 'text-bad-pale'
+                }`}
+              >
+                {cap.header}
+              </span>
+              <span className="font-mono text-4xs text-cream/70 uppercase tracking-wider truncate">
+                {cap.meta}
+              </span>
+            </div>
+            <p
+              className={`mt-1.5 font-medium leading-snug text-cream ${
+                subtitleSize === 'xlarge'
+                  ? 'text-base sm:text-lg'
+                  : subtitleSize === 'large'
+                  ? 'text-sm sm:text-base'
+                  : 'text-xs sm:text-sm'
+              }`}
+            >
+              {cap.body}
+            </p>
+            <p className="mt-1 font-mono text-3xs text-cream/75">
+              {cap.audioDescriptor}
+            </p>
+          </div>
+        );
+      })()}
+
       {/* Subway PA Announcement LED Display.
           The outer box is absolute against the HUD root and z-30, above the PA Board (z-10).
           It used to list both `absolute` and `relative`; `relative` won in the built CSS, so the
@@ -445,7 +496,7 @@ export const HUD: React.FC<HUDProps> = ({
           inner box and the outer box keeps the centering. pointer-events stay none: the toast
           covers the scene while it is up, and clicks pass through to the controls under it.
           On a phone the board moves down to the toast's layout height so the header stays clear. */}
-      {G.paText && (
+      {G.paText && !G.easDirector.isActive() && (
         <div
           data-testid="pa-toast"
           className={`pointer-events-none absolute z-30 left-1/2 top-28 ${

@@ -677,6 +677,7 @@ export class CharacterBuilder {
         fold.rotation.set(0.15, -0.9, 0);
         fold.name = 'HabitProp_paper';
         fold.userData.habit = 'paper'; // carLife: turns a page now and then
+        this.mergeStatic(fold, new Set());
         hand.add(fold);
       } else {
         // Seated: bag on the bench by his hip, reading the folded paper over his lap.
@@ -690,6 +691,7 @@ export class CharacterBuilder {
         read.rotation.x = -0.55;
         read.name = 'HabitProp_paper';
         read.userData.habit = 'paper'; // carLife: turns a page now and then
+        this.mergeStatic(read, new Set());
         g.add(read);
       }
       return;

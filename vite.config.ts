@@ -42,18 +42,22 @@ export default defineConfig(({ mode }) => {
           rolldownOptions: { output: { codeSplitting: false } },
         }
       : {
-          // three.js on its own is ~535 kB minified (~133 kB gzipped); warn about anything bigger.
-          chunkSizeWarningLimit: 600,
+          // three.js core is ~600 kB minified (~150 kB gzipped); warn about anything bigger.
+          chunkSizeWarningLimit: 620,
           rolldownOptions: {
             output: {
-              // Libraries go in their own chunks: they change far less often than the game, so
-              // browsers keep them cached across game updates.
+              // Libraries and heavy subsystems go in their own chunks so browsers keep them
+              // cached across updates and the main entry bundle stays lean.
               codeSplitting: {
                 groups: [
                   // three's add-ons (examples/jsm) stay with whoever imports them, so a dynamic import
                   // (GLTFLoader in modelLoader.ts) stays its own chunk.
                   { name: 'three', test: /node_modules[\\/]three[\\/](?!examples[\\/])/ },
                   { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+                  { name: 'lucide', test: /node_modules[\\/]lucide-react[\\/]/ },
+                  { name: 'graphics', test: /[\\/]src[\\/]graphics[\\/]/ },
+                  { name: 'audio', test: /[\\/]src[\\/]audio[\\/]/ },
+                  { name: 'i18n', test: /[\\/]src[\\/]i18n[\\/]/ },
                 ],
               },
             },

@@ -31,6 +31,7 @@ export const LEGACY_DATA_KEYS = [
   'gtrain-ride-reports',
   'gtrain-campaign-checkpoint',
   'gtrain-passengers',
+  'gtrain-eas',
   'gtrain-settings',
 ] as const;
 

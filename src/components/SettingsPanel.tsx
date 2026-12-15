@@ -207,7 +207,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
       labelledBy="settings-title"
       width="md"
       layer={40}
-      backdropClassName="bg-black/70 backdrop-blur-sm"
+      backdropClassName="bg-black/85"
       testId="settings-panel"
       header={
         <div className="flex items-center justify-between px-5 pt-4 pb-3 border-b border-white/10">
@@ -357,6 +357,16 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
               step={0.05}
               display={pct(s.musicVolume)}
               onChange={(v) => settings.set({ musicVolume: v })}
+            />
+            <Slider
+              id="set-eas-vol"
+              label="Emergency warning tone"
+              value={s.easWarningVolume}
+              min={0}
+              max={1}
+              step={0.05}
+              display={pct(s.easWarningVolume)}
+              onChange={(v) => settings.set({ easWarningVolume: v })}
             />
             <Check
               label="Start rides muted"
@@ -561,6 +571,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onClose, isTouch }
               hint="Show compact text cues for door chimes, brake squeal, passing trains, whispers, and distant knocks."
               checked={s.visualAudioCues}
               onChange={(v) => settings.set({ visualAudioCues: v })}
+            />
+            <Check
+              label="Emergency light flickers"
+              hint={
+                effectsOn
+                  ? 'Allow interior ad flickering and sudden breaker blackouts during Emergency Alert broadcasts. Turn off for smooth fades.'
+                  : 'Automatically softened while Screen effects is set to Reduced.'
+              }
+              checked={s.easFlashingLights}
+              onChange={(v) => settings.set({ easFlashingLights: v })}
+            />
+            <Check
+              label="Complete emergency captions"
+              hint="Display full readable text headers, timestamps, broadcast lines, and sound descriptions during Emergency Alert encounters."
+              checked={s.easCompleteCaptions}
+              onChange={(v) => settings.set({ easCompleteCaptions: v })}
             />
             {canVibrate && (
               <Check

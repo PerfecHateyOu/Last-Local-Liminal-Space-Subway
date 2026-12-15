@@ -54,6 +54,39 @@ export function detectSoftwareWebGL(renderer?: THREE.WebGLRenderer | null): bool
   }
 }
 
+/**
+ * Best-effort pre-initialization software WebGL probe.
+ * Releases the temporary probe context immediately so callers can disable MSAA/antialias
+ * before allocating the main WebGLRenderer.
+ */
+export function probeSoftwareWebGL(): boolean {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
+      (canvas.getContext('webgl') as WebGLRenderingContext | null);
+    if (!gl) return false;
+    let isSoft = false;
+    try {
+      const ext = gl.getExtension?.('WEBGL_debug_renderer_info');
+      if (ext && typeof ext.UNMASKED_RENDERER_WEBGL === 'number') {
+        const unmasked = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+        if (SOFTWARE_GL_PATTERNS.test(unmasked)) isSoft = true;
+      }
+      if (!isSoft) {
+        const vendorRenderer = String(gl.getParameter(gl.RENDERER) || '');
+        if (SOFTWARE_GL_PATTERNS.test(vendorRenderer)) isSoft = true;
+      }
+    } finally {
+      gl.getExtension?.('WEBGL_lose_context')?.loseContext();
+    }
+    return isSoft;
+  } catch {
+    return false;
+  }
+}
+
 const SAMPLE_CAPACITY = 90;
 const MIN_SAMPLES_FOR_DECISION = 30;
 const STEP_DOWN_SUSTAIN_SEC = 3.0;

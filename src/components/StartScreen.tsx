@@ -85,7 +85,7 @@ export const StartScreen: React.FC<StartScreenProps> = ({
   const endingCount = React.useMemo(() => Object.keys(loadEndingsArchive()).length, [showLog, progressEpoch]);
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center overflow-y-auto safe-pad bg-black/80 backdrop-blur-md">
+    <div className="fixed inset-0 z-30 flex items-center justify-center overflow-y-auto safe-pad bg-black/88">
       <div className="start-card w-full max-w-xl my-auto animate-in fade-in zoom-in-95 duration-400">
         {/* Game Title & Branding Header */}
         <div className="start-head mb-4 text-center select-none">

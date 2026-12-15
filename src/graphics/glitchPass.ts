@@ -70,11 +70,12 @@ export class GlitchPass {
   private disposed = false;
   private size = new THREE.Vector2();
 
-  constructor(renderer: THREE.WebGLRenderer) {
+  constructor(renderer: THREE.WebGLRenderer, opts?: { samples?: number }) {
     this.renderer = renderer;
+    const samples = opts?.samples ?? 4;
     this.target = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType, // keep HDR for tone mapping in the final pass
-      samples: 4, // match the antialiased direct render
+      samples, // match antialiased direct render on desktop GPUs; 0 on mobile/software WebGL
     });
     // Allocate up front so the first tear doesn't stall on a large allocation.
     this.syncSize();

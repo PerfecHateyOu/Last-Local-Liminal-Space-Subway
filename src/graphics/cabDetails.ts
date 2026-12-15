@@ -7,6 +7,7 @@
  * use MeshBasicMaterial / emissive materials and cached canvas textures.
  */
 import * as THREE from 'three';
+import { mergeStaticChildren } from './staticBatch';
 
 export interface OperatorCabHandle {
   group: THREE.Group;
@@ -272,6 +273,13 @@ export function buildOperatorCab(opts: OperatorCabOptions): OperatorCabHandle {
   shadowFigure.add(sTorso, sHead);
   group.add(shadowFigure);
 
+  // Batch all static cab bulkhead, interior chamber, desk, and exterior fixture meshes by material
+  // while leaving shadowFigure and headlightCones untouched for dynamic ambient horror and quality toggles.
+  mergeStaticChildren(group, {
+    skip: new Set<THREE.Object3D>([shadowFigure, ...headlightCones]),
+    trackedGeos: geos,
+  });
+
   return {
     group,
     shadowFigure,
@@ -368,6 +376,8 @@ export function buildCarInteriorHardware(opts: CarHardwareOptions): CarHardwareH
 
     group.add(icBox, icFace, emBox, emFace);
   }
+
+  mergeStaticChildren(group, { trackedGeos: geos });
 
   return {
     group,

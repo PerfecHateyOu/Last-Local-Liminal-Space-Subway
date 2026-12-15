@@ -36,7 +36,7 @@ export const RouteSelector: React.FC<RouteSelectorProps> = ({ onClose, onSelectR
       labelledBy="route-selector-title"
       width="2xl"
       layer={50}
-      backdropClassName="bg-black/85 backdrop-blur-md"
+      backdropClassName="bg-black/90"
       panelClassName="bg-[#141715] border border-white/15 rounded-xl text-cream select-none"
       bodyClassName="p-4 sm:p-6 space-y-3 sm:space-y-4"
       initialFocus={() => currentRef.current}

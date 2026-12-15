@@ -109,8 +109,29 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
   const map = routeMap();
   const ads = [0, 1, 2, 3].map((n) => adPoster(n));
   const led = ledSign('G   COURT SQ');
-  const doors: { group: THREE.Group; dir: number; z: number; platformSide: boolean }[] = [];
+  const doors: { group: THREE.Group; z0: number; dir: number }[] = [];
   const addWallPane = (p: Parts, s: number, xc: number, y: number, z: number, w: number, h: number, mat: THREE.Material, target?: string) => p.face(s * xc, y, z, w, h, signRot(s), mat, target);
+  // Build one batched template for each platform leaf direction (d=-1 / d=+1) and share geometries across all 4 bays.
+  const buildPlatformLeafTemplate = (d: number) => {
+    const side = -1;
+    const door = new Parts();
+    const ww = 0.734;
+    door.box(side * 1.587, 0.438, 0, 0.075, 0.876, ww, brushed, 'doors');
+    door.box(side * 1.587, 1.845, 0, 0.075, 0.20, ww, brushed, 'doors');
+    for (const e of [-1, 1]) door.box(side * 1.587, 1.31, e * 0.298, 0.075, 0.88, 0.135, brushed, 'doors');
+    for (const v of [-1, 1]) {
+      door.box(side * 1.541, 1.305 + v * 0.44, 0, 0.032, 0.039, 0.508, rubber, 'doors');
+      door.box(side * 1.541, 1.305, v * 0.253, 0.032, 0.898, 0.039, rubber, 'doors');
+    }
+    addWallPane(door, side, 1.586, 1.31, 0, 0.478, 0.849, doorGlass, 'doors');
+    door.box(side * 1.540, 0.969, -d * 0.358, 0.034, 1.91, 0.019, rubber, 'doors');
+    door.box(side * 1.542, 0.139, 0, 0.022, 0.264, 0.701, brushed, 'doors');
+    addWallPane(door, side, 1.542, 0.738, 0, 0.318, 0.047, stickers, 'doors');
+    for (const e of [-1, 1]) door.box(side * 1.535, 0.713, e * 0.168, 0.009, 0.009, 0.009, rubber, 'doors');
+    return door.batch();
+  };
+  const platformLeafLeft = buildPlatformLeafTemplate(-1);
+  const platformLeafRight = buildPlatformLeafTemplate(1);
 
   for (const side of [-1, 1]) {
     for (let k = 0; k < spans.length; k++) {
@@ -177,30 +198,38 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
       for (const d of [-1, 1]) {
         parts.box(side * 1.60, 0.973, z + d * 0.755, 0.134, 1.95, 0.046, brushed, 'doors');
         parts.box(side * 1.61, 0.018, z, 0.3, 0.028, width, trim, 'doors');
-        // side < 0 is the platform after the mount (local -X -> world -Z). Static near leaves batch into the shell.
+        // side < 0 is the platform after the mount (local -X -> world -Z). Static near leaves batch into the shell;
+        // platform leaves reuse the two shared templates so each of the 8 leaves slides cleanly without duplicating geometries.
         const isPlatform = side < 0;
-        const door = isPlatform ? new Parts() : parts;
-        const center = d * 0.367;
-        const cz = isPlatform ? center : z + center;
-        const ww = 0.734;
-        door.box(side * 1.587, 0.438, cz, 0.075, 0.876, ww, brushed, 'doors');
-        door.box(side * 1.587, 1.845, cz, 0.075, 0.20, ww, brushed, 'doors');
-        for (const e of [-1, 1]) door.box(side * 1.587, 1.31, cz + e * 0.298, 0.075, 0.88, 0.135, brushed, 'doors');
-        for (const v of [-1, 1]) {
-          door.box(side * 1.541, 1.305 + v * 0.44, cz, 0.032, 0.039, 0.508, rubber, 'doors');
-          door.box(side * 1.541, 1.305, cz + v * 0.253, 0.032, 0.898, 0.039, rubber, 'doors');
-        }
-        addWallPane(door, side, 1.586, 1.31, cz, 0.478, 0.849, doorGlass, 'doors');
-        door.box(side * 1.540, 0.969, cz - d * 0.358, 0.034, 1.91, 0.019, seal, 'doors');
-        door.box(side * 1.542, 0.139, cz, 0.022, 0.264, 0.701, trim, 'doors');
-        addWallPane(door, side, 1.542, 0.738, cz, 0.318, 0.047, stickers, 'doors');
-        for (const e of [-1, 1]) door.box(side * 1.535, 0.713, cz + e * 0.168, 0.009, 0.009, 0.009, dark, 'doors');
+        const cz = z + d * 0.367;
         if (isPlatform) {
-          const obj = door.batch();
-          obj.position.z = z;
-          root.add(obj);
-          doors.push({ group: obj, dir: d, z, platformSide: true });
+          const tpl = d < 0 ? platformLeafLeft : platformLeafRight;
+          const g = new THREE.Group();
+          for (const child of tpl.children) {
+            if (child instanceof THREE.Mesh) {
+              const m = new THREE.Mesh(child.geometry, child.material);
+              if (child.userData && Object.keys(child.userData).length > 0) m.userData = { ...child.userData };
+              g.add(m);
+            }
+          }
+          g.position.z = cz;
+          root.add(g);
+          doors.push({ group: g, z0: cz, dir: d });
+          continue;
         }
+        const ww = 0.734;
+        parts.box(side * 1.587, 0.438, cz, 0.075, 0.876, ww, brushed, 'doors');
+        parts.box(side * 1.587, 1.845, cz, 0.075, 0.20, ww, brushed, 'doors');
+        for (const e of [-1, 1]) parts.box(side * 1.587, 1.31, cz + e * 0.298, 0.075, 0.88, 0.135, brushed, 'doors');
+        for (const v of [-1, 1]) {
+          parts.box(side * 1.541, 1.305 + v * 0.44, cz, 0.032, 0.039, 0.508, rubber, 'doors');
+          parts.box(side * 1.541, 1.305, cz + v * 0.253, 0.032, 0.898, 0.039, rubber, 'doors');
+        }
+        addWallPane(parts, side, 1.586, 1.31, cz, 0.478, 0.849, doorGlass, 'doors');
+        parts.box(side * 1.540, 0.969, cz - d * 0.358, 0.034, 1.91, 0.019, seal, 'doors');
+        parts.box(side * 1.542, 0.139, cz, 0.022, 0.264, 0.701, trim, 'doors');
+        addWallPane(parts, side, 1.542, 0.738, cz, 0.318, 0.047, stickers, 'doors');
+        for (const e of [-1, 1]) parts.box(side * 1.535, 0.713, cz + e * 0.168, 0.009, 0.009, 0.009, dark, 'doors');
       }
     }
     for (let k = 0; k < 15; k++) {
@@ -267,9 +296,8 @@ export function createCar(options: AstraCarOptions = {}): AstraCar {
     seats,
     lenses,
     setDoors(doorFraction: number) {
-      for (const door of doors) {
-        door.group.position.z = door.z + (door.platformSide ? door.dir * DOOR_SLIDE_LOCAL * doorFraction : 0);
-      }
+      const slide = DOOR_SLIDE_LOCAL * doorFraction;
+      for (const d of doors) d.group.position.z = d.z0 + d.dir * slide;
     },
     dispose() {
       for (const m of [map, ...ads, stickers, fleet, warning, greenBullet, led]) releaseMaterial(m);

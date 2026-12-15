@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three';
 import { FORWARD_X } from '../constants';
+import { mergeStaticChildren } from './staticBatch';
 
 /** Center line of the second track (the column line is at z = 2.4). */
 export const OTHER_TRACK_Z = 4.25;
@@ -161,6 +162,7 @@ export class PassingTrain {
     tailR.position.set(FORWARD_X * (PASSING_LENGTH + 0.04), 2.24, 0.82);
 
     this.group.add(body, roof, sideElevation, headL, headR, tailL, tailR);
+    mergeStaticChildren(this.group, { trackedGeos: this.geos });
     this.group.position.set(FORWARD_X * START_AHEAD, 0, OTHER_TRACK_Z);
     this.group.visible = false;
     parent.add(this.group);

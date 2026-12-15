@@ -158,6 +158,7 @@ const NUMERIC_SETTING_KEYS = [
   'lookSensitivity',
   'gameVolume',
   'musicVolume',
+  'easWarningVolume',
   'cameraShake',
   'headBob',
   'uiTextScale',
@@ -167,6 +168,8 @@ const BOOLEAN_SETTING_KEYS = [
   'invertY',
   'subtitleBackdrop',
   'visualAudioCues',
+  'easFlashingLights',
+  'easCompleteCaptions',
   'highContrast',
   'aimAssist',
   'fullscreenOnBoard',
@@ -264,6 +267,21 @@ export function isValidSavePayload(key: string, value: unknown): boolean {
           isTimestamp(v.firstSeen) &&
           isPositiveCount(v.ridesSeen) &&
           (v.missableWitnessed === undefined || isBool(v.missableWitnessed))
+      );
+    case 'gtrain-eas':
+      return (
+        isRecord(value) &&
+        !hasUnsafeObjectKey(value) &&
+        (value.encounteredVariants === undefined ||
+          isValidArchive(
+            value.encounteredVariants,
+            (v) => isTimestamp(v.firstAt) && isPositiveCount(v.count)
+          )) &&
+        (value.fragments === undefined ||
+          isValidArchive(
+            value.fragments,
+            (v) => isTimestamp(v.discoveredAt) && isRouteId(v.routeId)
+          ))
       );
     case 'gtrain-campaign-checkpoint':
       return (

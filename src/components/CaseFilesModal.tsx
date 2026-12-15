@@ -22,6 +22,14 @@ import {
   loadPassengerArchive,
 } from '../game/passengerDossier';
 import { formatDuration, formatTimestamp, loadRideReports, type RideReport } from '../game/rideReports';
+import {
+  EAS_FRAGMENTS,
+  EAS_RECONSTRUCTION_SECRET,
+  EAS_VARIANTS,
+  EAS_VARIANT_IDS,
+  getEasReconstructionCount,
+  loadEasArchive,
+} from '../game/easManager';
 import { TapePlayButton } from './TapePlayButton';
 import { RideReportDetails } from './RideReportDetails';
 import { ServiceNotebook } from './ServiceNotebook';
@@ -69,6 +77,10 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
   const evpArchive = loadEvpArchive();
   const tapeCount = Object.keys(evpArchive).length;
 
+  const easArchive = loadEasArchive();
+  const easFragmentCount = getEasReconstructionCount(easArchive);
+  const easVariantCount = EAS_VARIANT_IDS.filter((id) => Boolean(easArchive.encounteredVariants[id])).length;
+
   const endingsArchive = loadEndingsArchive();
   const endingCount = ENDING_IDS.filter((id) => !!endingsArchive[id]).length;
 
@@ -109,7 +121,7 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
       labelledBy="case-files-title"
       width="2xl"
       layer={50}
-      backdropClassName="bg-black/85 backdrop-blur-md"
+      backdropClassName="bg-black/90"
       panelClassName="bg-paper text-paper-ink rounded-sm border border-paper-faint"
       bodyClassName="p-4 sm:p-6"
       bodyTabIndex={0}
@@ -801,6 +813,106 @@ export const CaseFilesModal: React.FC<CaseFilesModalProps> = ({
                   );
                 })}
               </ul>
+
+              {/* Emergency Alert System (02:47 AM) Fragment Reconstruction Dossier */}
+              <section
+                aria-label="Emergency Alert Broadcast Reconstruction"
+                data-testid="eas-archive-dossier"
+                className="mt-5 pt-4 border-t-2 border-paper-ink/25 space-y-3"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div>
+                    <h3 className="font-black text-sm uppercase tracking-tight text-paper-ink">
+                      Emergency Broadcast Archive (02:47 AM)
+                    </h3>
+                    <p className="text-xs text-paper-dim mt-0.5">
+                      Corrupted transit override fragments collected during active Emergency Alert encounters. Recover all 5 to decode the full containment log.
+                    </p>
+                  </div>
+                  <div className="font-mono text-3xs font-bold uppercase tracking-wider text-paper-dim tabular-nums">
+                    Variants {easVariantCount}/{EAS_VARIANT_IDS.length} · Fragments {easFragmentCount}/{EAS_FRAGMENTS.length}
+                  </div>
+                </div>
+
+                <div
+                  className="h-1.5 rounded-sm bg-paper-line overflow-hidden"
+                  role="img"
+                  aria-label={`${easFragmentCount} of ${EAS_FRAGMENTS.length} emergency broadcast fragments reconstructed`}
+                >
+                  <div
+                    className="h-full bg-[#8f2419] transition-all duration-300"
+                    style={{ width: `${(easFragmentCount / EAS_FRAGMENTS.length) * 100}%` }}
+                  />
+                </div>
+
+                <ul className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  {EAS_FRAGMENTS.map((frag) => {
+                    const rec = easArchive.fragments[frag.id];
+                    const found = Boolean(rec);
+                    return (
+                      <li
+                        key={frag.id}
+                        data-testid={`eas-fragment-${frag.id}`}
+                        data-discovered={found ? 'true' : 'false'}
+                        className={`p-2.5 rounded-sm border ${
+                          found
+                            ? 'bg-white/75 border-paper-ink/40 text-paper-ink'
+                            : 'bg-black/5 border-dashed border-paper-line text-paper-dim'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 mb-1">
+                          <span className="font-mono text-4xs font-bold uppercase tracking-wider text-paper-dim">
+                            {rec ? `${rec.routeId} LINE CAPTURE` : 'CORRUPTED PACKET'}
+                          </span>
+                          {found ? (
+                            <span className="font-mono text-4xs font-bold text-[#8f2419]">DECODED</span>
+                          ) : (
+                            <Lock className="w-3 h-3 text-paper-dim" aria-hidden="true" />
+                          )}
+                        </div>
+                        <h4 className="font-bold text-xs text-paper-ink">
+                          {found ? frag.title : 'Unrecovered Broadcast Fragment'}
+                        </h4>
+                        <p className="mt-1 text-2xs leading-snug text-[#2b2d26]">
+                          {found ? frag.decodedLine : `Hint: ${frag.source}.`}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+
+                {easFragmentCount >= EAS_FRAGMENTS.length ? (
+                  <div
+                    data-testid="eas-reconstruction-secret"
+                    className="p-3 rounded-sm border border-[#8f2419]/60 bg-[#8f2419]/10 text-paper-ink space-y-1"
+                  >
+                    <div className="font-mono text-3xs font-black uppercase tracking-[0.14em] text-[#8f2419]">
+                      Full Reconstruction Unlocked
+                    </div>
+                    <p className="font-mono text-xs leading-relaxed text-paper-ink">
+                      {EAS_RECONSTRUCTION_SECRET}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="p-2.5 rounded-sm border border-dashed border-paper-line bg-black/5 text-2xs font-mono text-paper-dim">
+                    CONTAINMENT LOG [02:47 AM] — LOCKED ({EAS_FRAGMENTS.length - easFragmentCount} fragment
+                    {EAS_FRAGMENTS.length - easFragmentCount === 1 ? '' : 's'} remaining)
+                  </div>
+                )}
+
+                {easVariantCount > 0 && (
+                  <div className="pt-2 border-t border-paper-line/80 flex flex-wrap gap-1.5">
+                    {EAS_VARIANT_IDS.filter((id) => Boolean(easArchive.encounteredVariants[id])).map((id) => (
+                      <span
+                        key={id}
+                        className="px-2 py-0.5 rounded-sm bg-paper-2 border border-paper-line font-mono text-4xs font-bold text-paper-ink"
+                      >
+                        {EAS_VARIANTS[id].title} ({easArchive.encounteredVariants[id]?.count}×)
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </section>
             </div>
           )}
 

@@ -12,9 +12,10 @@ import { CharacterBuilder, seededRandom } from './characterBuilder';
 import { modelLoader } from './modelLoader';
 import { PersonObject } from '../types';
 import { ASTRA_DOOR_X, createAstraCar } from './astraCar';
-import { setLedSignText as setCarBLedSignText } from './astraMaterials';
+import { setLedSignText as setCarBLedSignText, type LedSignStyle } from './astraMaterials';
 import { createCar, type AstraCar } from './astra/car';
 import { setLedSignText as setAdjacentLedSignText } from './astra/materials';
+import { buildEasWorldProps, type EasWorldPropsHandle } from './easWorldProps';
 import type { BenchSeat } from './seatBench';
 import { LENGTH_SCALE, mountAstraShell } from './astra/fit';
 import {
@@ -31,6 +32,7 @@ import {
   type FloorDetailsHandle,
   type StationArchitectureHandle,
 } from './stationArchitecture';
+import { mergeStaticChildren } from './staticBatch';
 
 export interface TargetEntry {
   root: THREE.Object3D;
@@ -146,6 +148,9 @@ export class SubwayCarBuilder {
   public leadCab: OperatorCabHandle | null = null;
   public rearCab: OperatorCabHandle | null = null;
   private hardwareHandles: CarHardwareHandle[] = [];
+  public easProps: EasWorldPropsHandle | null = null;
+  private ledSignMode: LedSignStyle = 'normal';
+  private ledSignScrollStep = 0;
   public panes: WindowPaneObject[] = [];
   public acrossAds: AdObject[] = [];
   public nearAds: AdObject[] = [];
@@ -187,6 +192,8 @@ export class SubwayCarBuilder {
 
   // Target registry for gaze & flagging
   public registry: TargetEntry[] = [];
+  private readonly activeTargetsScratch: THREE.Mesh[] = [];
+  private allPassengersCache: PersonObject[] | null = null;
   public targetLabels: Record<string, string> = {};
   public echoProps: EchoWorldProp[] = [];
   private disposeEchoes: (() => void) | null = null;
@@ -245,7 +252,17 @@ export class SubwayCarBuilder {
       this.lightOrder[i] = i;
       this.lightDistSq[i] = p && p.visible ? this.lightWorld[i].distanceToSquared(camWorld) : Infinity;
     }
-    this.lightOrder.sort((a, b) => this.lightDistSq[a] - this.lightDistSq[b]);
+    // Allocation-free insertion sort on the 12 ceiling lights (avoids per-frame comparator closure).
+    for (let i = 1; i < n; i++) {
+      const key = this.lightOrder[i];
+      const keyDist = this.lightDistSq[key];
+      let j = i - 1;
+      while (j >= 0 && this.lightDistSq[this.lightOrder[j]] > keyDist) {
+        this.lightOrder[j + 1] = this.lightOrder[j];
+        j--;
+      }
+      this.lightOrder[j + 1] = key;
+    }
     const K = this.lightPool.length;
     this.wantedSlots.length = 0;
     for (let i = 0; i < K && i < n; i++) {
@@ -296,12 +313,17 @@ export class SubwayCarBuilder {
   }
 
   public getActiveTargets(): THREE.Mesh[] {
-    const active: THREE.Mesh[] = [];
-    this.registry.forEach((entry) => {
+    const active = this.activeTargetsScratch;
+    active.length = 0;
+    for (let i = 0; i < this.registry.length; i++) {
+      const entry = this.registry[i];
       if (entry.keep() || entry.root.visible) {
-        active.push(...entry.meshes);
+        const meshes = entry.meshes;
+        for (let j = 0; j < meshes.length; j++) {
+          active.push(meshes[j]);
+        }
       }
-    });
+    }
     return active;
   }
 
@@ -324,6 +346,10 @@ export class SubwayCarBuilder {
     this.disposeEchoes = echoesBuilt.dispose;
     this.floorDetails = buildFloorNewspapersAndGrime();
     this.carGroup.add(this.floorDetails.group);
+    this.easProps = buildEasWorldProps({
+      carB: this.carGroup,
+      registerTarget: (root, tid, label, keep) => this.registerTarget(root, tid, label, keep),
+    });
     this.buildTunnel();
     this.passingTrain = new PassingTrain(this.worldGroup);
     this.trestle = new TrestleBuilder(this.worldGroup);
@@ -383,6 +409,12 @@ export class SubwayCarBuilder {
     });
 
     // End car bulkheads with open inter-car gangway doorways, at the new ends (±11.9).
+    const staticBulkheads = new THREE.Group();
+    staticBulkheads.name = 'car-b-bulkheads';
+    const doorLeafGeo = new THREE.BoxGeometry(0.05, 2.0, 0.88);
+    const doorWinGeo = new THREE.BoxGeometry(0.06, 0.78, 0.32);
+    const doorWinMat = new THREE.MeshBasicMaterial({ color: 0x44554e, transparent: true, opacity: 0.35 });
+    const doorHandleGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.36, 8);
     [-SubwayCarBuilder.CAR_B_END, SubwayCarBuilder.CAR_B_END].forEach((x, endIdx) => {
       // Left bulkhead wall panel
       const wallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.06, 2.46, 1.05), mWall);
@@ -396,7 +428,7 @@ export class SubwayCarBuilder {
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.42, 0.96), mWall);
       lintel.position.set(x, 2.22, 0);
 
-      this.carGroup.add(wallLeft, wallRight, lintel);
+      staticBulkheads.add(wallLeft, wallRight, lintel);
 
       // Hollow 3-piece gangway door frame (left/right jambs + top lintel) so the open doorway stays clear.
       const frameLeft = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.05, 0.04), mFrame);
@@ -405,25 +437,22 @@ export class SubwayCarBuilder {
       frameRight.position.set(x, 1.025, 0.46);
       const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.05, 0.96), mFrame);
       frameTop.position.set(x, 2.025, 0);
-      this.carGroup.add(frameLeft, frameRight, frameTop);
+      staticBulkheads.add(frameLeft, frameRight, frameTop);
 
       // Interactive swinging gangway door
       const doorPivot = new THREE.Group();
       doorPivot.position.set(x, 0, -0.44);
       this.carGroup.add(doorPivot);
 
-      const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.05, 2.0, 0.88), mDoor);
+      const doorMesh = new THREE.Mesh(doorLeafGeo, mDoor);
       doorMesh.position.set(0, 1.0, 0.44);
 
       // Wire-reinforced transit safety window
-      const doorWin = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.78, 0.32),
-        new THREE.MeshBasicMaterial({ color: 0x44554e, transparent: true, opacity: 0.35 })
-      );
+      const doorWin = new THREE.Mesh(doorWinGeo, doorWinMat);
       doorWin.position.set(0, 1.28, 0.44);
 
       // Heavy transit pull handle
-      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.36, 8), mSteel);
+      const handle = new THREE.Mesh(doorHandleGeo, mSteel);
       handle.position.set(0.04, 1.0, 0.78);
 
       doorPivot.add(doorMesh, doorWin, handle);
@@ -438,6 +467,8 @@ export class SubwayCarBuilder {
         this.registerTarget(doorMesh, 'gangway:rear', 'the gangway door to Car C');
       }
     });
+    mergeStaticChildren(staticBulkheads);
+    this.carGroup.add(staticBulkheads);
 
     // Car B interior hardware: doorway threshold tread plates + decorative bulkhead intercom & emergency boxes
     const carBHardware = buildCarInteriorHardware({
@@ -464,6 +495,8 @@ export class SubwayCarBuilder {
     // and meet there, so a level look from the seat still lands on a window, as it did before.
     const paneXs = [-6.64, -4.67, -1.01, 1.01, 4.67];
     const paneCap = 0.85;
+    const hitPlaneMat = new THREE.MeshBasicMaterial({ visible: false });
+    const decalGeo = new THREE.PlaneGeometry(0.28, 0.28);
     this.panes = paneXs.map((x, i) => {
       const toPrev = i > 0 ? (x - paneXs[i - 1]) / 2 : paneCap;
       const toNext = i < paneXs.length - 1 ? (paneXs[i + 1] - x) / 2 : paneCap;
@@ -471,7 +504,7 @@ export class SubwayCarBuilder {
       const centre = Math.abs(x) === 1.01;
       const lo = centre && x > 0 ? 0 : x - glassHalf;
       const hi = centre && x < 0 ? 0 : x + glassHalf;
-      const hit = new THREE.Mesh(new THREE.PlaneGeometry(hi - lo, 0.8), new THREE.MeshBasicMaterial({ visible: false }));
+      const hit = new THREE.Mesh(new THREE.PlaneGeometry(hi - lo, 0.8), hitPlaneMat);
       hit.position.set((lo + hi) / 2, 1.325, -1.47);
       this.carGroup.add(hit);
 
@@ -480,7 +513,7 @@ export class SubwayCarBuilder {
 
       // Anomaly decal. Kept inside this pane so aiming at the sticker flags this window.
       const decal = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.28, 0.28),
+        decalGeo,
         new THREE.MeshBasicMaterial({
           map: decalSticker,
           transparent: true,
@@ -512,65 +545,79 @@ export class SubwayCarBuilder {
   }
 
   private buildAds() {
-    // Across ads (far wall, upper panel)
-    // On the seat spans, clear of the four door bays. Three of these stay inside NEAR_X of the seat.
+    // Across ads (far wall, upper panel) + Near ads (wall behind player)
+    // Shared card plane geometry + single instanced mesh for all 9 backing frames.
+    const adPlaneGeo = new THREE.PlaneGeometry(1.3, 0.406);
+    const frameGeo = new THREE.BoxGeometry(1.36, 0.46, 0.012);
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0x363936 });
     const acrossXs = [-6.6, -1.4, 0, 1.4, 5.6];
+    const nearXs = [-6.6, -1.0, 1.0, 5.6];
+    const framesInst = new THREE.InstancedMesh(frameGeo, frameMat, acrossXs.length + nearXs.length);
+    const dummy = this.instDummy;
+    let frameIdx = 0;
+
     this.acrossAds = ACROSS_ADS.map((def, i) => {
       const canvas = hiDpiCanvas(640, 200);
       this.textureGen.drawAdOnCanvas(canvas, def, def.h);
       const tex = this.textureGen.textTexture(canvas);
 
       const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.3, 0.406),
+        adPlaneGeo,
         new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
       );
       mesh.position.set(acrossXs[i], 2.07, -1.5);
       this.carGroup.add(mesh);
 
-      // Ad frame
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.46, 0.012), new THREE.MeshLambertMaterial({ color: 0x363936 }));
-      frame.position.set(acrossXs[i], 2.07, -1.52);
-      this.carGroup.add(frame);
+      dummy.position.set(acrossXs[i], 2.07, -1.52);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      framesInst.setMatrixAt(frameIdx++, dummy.matrix);
 
       const ad: AdObject = { def, canvas, tex, mesh, tid: 'ad:' + def.h };
       this.registerTarget(mesh, ad.tid, `the ${def.h.toLowerCase()} ad`);
       return ad;
     });
 
-    // Near ads (wall behind player)
-    const nearXs = [-6.6, -1.0, 1.0, 5.6];
     this.nearAds = NEAR_ADS.map((def, i) => {
       const canvas = hiDpiCanvas(640, 200);
       this.textureGen.drawAdOnCanvas(canvas, def, def.h);
       const tex = this.textureGen.textTexture(canvas);
 
       const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.3, 0.406),
+        adPlaneGeo,
         new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
       );
       mesh.position.set(nearXs[i], 2.07, 1.5);
       mesh.rotation.y = Math.PI;
       this.carGroup.add(mesh);
 
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.46, 0.012), new THREE.MeshLambertMaterial({ color: 0x363936 }));
-      frame.position.set(nearXs[i], 2.07, 1.52);
-      this.carGroup.add(frame);
+      dummy.position.set(nearXs[i], 2.07, 1.52);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      framesInst.setMatrixAt(frameIdx++, dummy.matrix);
 
       const ad: AdObject = { def, canvas, tex, mesh, tid: 'ad:' + def.h };
       this.registerTarget(mesh, ad.tid, `the ${def.h.toLowerCase()} ad`);
       return ad;
     });
+
+    framesInst.instanceMatrix.needsUpdate = true;
+    framesInst.computeBoundingSphere();
+    this.carGroup.add(framesInst);
   }
 
   private buildRouteMaps() {
     // Above the inner ends of the side benches, clear of the door bays and ads.
+    const mapGeo = new THREE.PlaneGeometry(1.22, 0.31);
     [-4.25, 4.25].forEach((x, i) => {
       const canvas = hiDpiCanvas(640, 160);
       this.textureGen.drawRouteMap(canvas, 'normal');
       const tex = this.textureGen.textTexture(canvas);
 
       const mesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.22, 0.31),
+        mapGeo,
         new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
       );
       mesh.position.set(x, 2.05, -1.5);
@@ -1376,11 +1423,28 @@ export class SubwayCarBuilder {
   }
 
   /** Repaint the in-car LED strip signs in Car B and adjacent Cars A and C together. */
-  public setLedSign(text: string) {
-    if (this.ledSignText === text) return;
+  public setLedSign(text: string, mode: LedSignStyle = 'normal', scrollPx = 0) {
+    const step = mode === 'normal' ? 0 : Math.floor(scrollPx / 12);
+    if (this.ledSignText === text && this.ledSignMode === mode && this.ledSignScrollStep === step) return;
     this.ledSignText = text;
-    setCarBLedSignText(text);
-    setAdjacentLedSignText(text);
+    this.ledSignMode = mode;
+    this.ledSignScrollStep = step;
+    setCarBLedSignText(text, mode, scrollPx);
+    setAdjacentLedSignText(text, mode, scrollPx);
+  }
+
+  /** Modulate Car B's interior ad panel brightness during electrical interference (0 = normal, 1 = dim). */
+  public setAdFlicker(intensity: number) {
+    const clamped = Math.max(0, Math.min(1, intensity));
+    const shade = 1 - clamped * 0.68;
+    for (let i = 0; i < this.acrossAds.length; i++) {
+      const m = this.acrossAds[i].mesh.material as THREE.MeshLambertMaterial | undefined;
+      if (m && m.color) m.color.setRGB(shade, shade, shade);
+    }
+    for (let i = 0; i < this.nearAds.length; i++) {
+      const m = this.nearAds[i].mesh.material as THREE.MeshLambertMaterial | undefined;
+      if (m && m.color) m.color.setRGB(shade, shade, shade);
+    }
   }
 
   /** Scale decorative exterior props and cab headlight cones without changing gameplay cues or anomalies. */
@@ -1472,6 +1536,8 @@ export class SubwayCarBuilder {
     this.highlightedEchoTid = null;
     this.floorDetails?.dispose();
     this.floorDetails = null;
+    this.easProps?.dispose();
+    this.easProps = null;
     this.stationArchHandles.forEach((h) => h.dispose());
     this.stationArchHandles = [];
     this.leadCab?.dispose();
@@ -1512,15 +1578,26 @@ export class SubwayCarBuilder {
     this.textureGen.dispose();
     if (this.hemiLight) this.scene.remove(this.hemiLight);
     if (this.ambLight) this.scene.remove(this.ambLight);
+    this.allPassengersCache = null;
+    this.activeTargetsScratch.length = 0;
     this.scene.remove(this.worldGroup);
     this.worldGroup.clear();
   }
 
   public getAllPassengers(): PersonObject[] {
-    return [
+    if (!this.allPassengersCache && this.extraPerson) {
+      this.allPassengersCache = [
+        ...this.parents,
+        ...this.strangers,
+        this.extraPerson,
+        ...this.crowd,
+        ...this.carAPassengers,
+        ...this.carCPassengers,
+      ];
+    }
+    return this.allPassengersCache ?? [
       ...this.parents,
       ...this.strangers,
-      this.extraPerson,
       ...this.crowd,
       ...this.carAPassengers,
       ...this.carCPassengers,

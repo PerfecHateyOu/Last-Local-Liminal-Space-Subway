@@ -96,42 +96,64 @@ export function signTexture(width: number, height: number, fn: (c: CanvasRenderi
   return new THREE.MeshBasicMaterial({ map: canvas(width, height, fn), toneMapped: true });
 }
 
+export type LedSignStyle = 'normal' | 'eas_red' | 'eas_amber';
+
 interface LedSignEntry {
   tex: THREE.CanvasTexture;
   ctx: CanvasRenderingContext2D;
   text: string;
+  mode: LedSignStyle;
+  scrollStep: number;
 }
 
 const ledRegistry: LedSignEntry[] = [];
 
-export function paintLedSign(c: CanvasRenderingContext2D, text: string) {
-  c.fillStyle = '#14170f';
+export function paintLedSign(
+  c: CanvasRenderingContext2D,
+  text: string,
+  mode: LedSignStyle = 'normal',
+  scrollPx = 0
+) {
+  const isRed = mode === 'eas_red';
+  const isAmber = mode === 'eas_amber';
+  c.fillStyle = isRed ? '#1b0707' : isAmber ? '#1a1106' : '#14170f';
   c.fillRect(0, 0, 672, 74);
   c.textBaseline = 'middle';
-  c.font = '900 58px Arial, sans-serif';
-  c.fillStyle = '#ffc060';
-  c.shadowColor = '#ffab40';
-  c.shadowBlur = 2;
+  c.font = isRed || isAmber ? '900 46px Arial, sans-serif' : '900 58px Arial, sans-serif';
+  c.fillStyle = isRed ? '#ff3b30' : isAmber ? '#ffb020' : '#ffc060';
+  c.shadowColor = isRed ? '#ff1f14' : isAmber ? '#ff9900' : '#ffab40';
+  c.shadowBlur = isRed ? 4 : 2;
   const msg = text.toUpperCase();
   const w = c.measureText(msg).width;
-  const scale = w > 0 ? Math.min(1, 644 / w) : 1;
   c.save();
-  c.translate(336, 38);
-  c.scale(scale, 1);
-  c.textAlign = 'center';
-  c.fillText(msg, 0, 0);
+  if ((isRed || isAmber) && w > 620) {
+    // Seamless horizontal marquee scroll across the LED matrix
+    const span = Math.max(672, w + 96);
+    const offset = ((scrollPx % span) + span) % span;
+    c.textAlign = 'left';
+    c.fillText(msg, 672 - offset, 38);
+    if (672 - offset + span < 1400) {
+      c.fillText(msg, 672 - offset + span, 38);
+    }
+  } else {
+    const scale = w > 0 ? Math.min(1, 644 / w) : 1;
+    c.translate(336, 38);
+    c.scale(scale, 1);
+    c.textAlign = 'center';
+    c.fillText(msg, 0, 0);
+  }
   c.restore();
   c.shadowBlur = 0;
-  c.fillStyle = 'rgba(19,19,10,.34)';
+  c.fillStyle = isRed ? 'rgba(28,6,6,.36)' : 'rgba(19,19,10,.34)';
   for (let x = 0; x < 672; x += 4) c.fillRect(x, 0, 1, 74);
   for (let y = 0; y < 74; y += 4) c.fillRect(0, y, 672, 1);
 }
 
 export function ledSign(text: string) {
-  const mat = signTexture(672, 74, (c) => paintLedSign(c, text));
+  const mat = signTexture(672, 74, (c) => paintLedSign(c, text, 'normal', 0));
   const tex = mat.map as THREE.CanvasTexture;
   const ctx = (tex.image as HTMLCanvasElement).getContext('2d')!;
-  const entry: LedSignEntry = { tex, ctx, text };
+  const entry: LedSignEntry = { tex, ctx, text, mode: 'normal', scrollStep: 0 };
   ledRegistry.push(entry);
   mat.addEventListener('dispose', () => {
     const idx = ledRegistry.indexOf(entry);
@@ -141,11 +163,14 @@ export function ledSign(text: string) {
   return mat;
 }
 
-export function setLedSignText(text: string) {
+export function setLedSignText(text: string, mode: LedSignStyle = 'normal', scrollPx = 0) {
+  const step = mode === 'normal' ? 0 : Math.floor(scrollPx / 12);
   for (const entry of ledRegistry) {
-    if (entry.text === text) continue;
-    paintLedSign(entry.ctx, text);
+    if (entry.text === text && entry.mode === mode && entry.scrollStep === step) continue;
+    paintLedSign(entry.ctx, text, mode, step * 12);
     entry.text = text;
+    entry.mode = mode;
+    entry.scrollStep = step;
     entry.tex.needsUpdate = true;
   }
 }

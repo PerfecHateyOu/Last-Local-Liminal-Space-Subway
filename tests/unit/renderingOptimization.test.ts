@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import * as THREE from 'three';
 import { SubwayCarBuilder } from '../../src/graphics/subwayCarBuilder';
+import { probeSoftwareWebGL } from '../../src/graphics/adaptiveGraphics';
 
 function installCanvasMock() {
   if (typeof document !== 'undefined' && typeof document.createElement === 'function') return () => {};
@@ -161,6 +162,51 @@ describe('Checkpoint A1: Rendering & resource optimization', () => {
         builder.dispose();
         expect(scene.children.length).toBe(0);
       }
+    } finally {
+      restore();
+    }
+  });
+  it('eliminates PBR Standard shaders, keeps batched draw calls lean, and reuses hot-loop buffers', () => {
+    const restore = installCanvasMock();
+    try {
+      const scene = new THREE.Scene();
+      const builder = new SubwayCarBuilder(scene, 1);
+      builder.buildScene();
+
+      let drawCalls = 0;
+      let standardMaterials = 0;
+      const geos = new Set<THREE.BufferGeometry>();
+      scene.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) {
+          drawCalls++;
+          const m = o as THREE.Mesh;
+          if (m.geometry) geos.add(m.geometry);
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) {
+            if (mat && mat.type === 'MeshStandardMaterial') standardMaterials++;
+          }
+        }
+      });
+
+      // Zero MeshStandardMaterial avoids compiling the heavy PBR shader for a handful of meshes
+      expect(standardMaterials).toBe(0);
+      // Batched cab, station, door, bulkhead, and prop meshes stay well below the 858 pre-optimization baseline
+      expect(drawCalls).toBeLessThanOrEqual(665);
+      expect(geos.size).toBeLessThanOrEqual(520);
+
+      // Hot-loop accessors reuse their backing arrays instead of allocating per frame
+      const t1 = builder.getActiveTargets(0);
+      const t2 = builder.getActiveTargets(0);
+      expect(t1).toBe(t2);
+      const p1 = builder.getAllPassengers();
+      const p2 = builder.getAllPassengers();
+      expect(p1).toBe(p2);
+      expect(p1.length).toBeGreaterThan(0);
+
+      // Software WebGL probe returns a boolean gracefully even without a real WebGL context
+      expect(typeof probeSoftwareWebGL()).toBe('boolean');
+
+      builder.dispose();
     } finally {
       restore();
     }

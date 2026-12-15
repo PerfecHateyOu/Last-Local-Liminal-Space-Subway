@@ -66,7 +66,7 @@ export const Overlay: React.FC<OverlayProps> = ({
   layer = 40,
   panelClassName = 'bg-panel border border-white/15 text-cream',
   bodyClassName = 'px-5 py-4',
-  backdropClassName = 'bg-black/80 backdrop-blur-md',
+  backdropClassName = 'bg-black/88',
   initialFocus,
   escape = true,
   backdropClose = true,

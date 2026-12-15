@@ -11,6 +11,7 @@ import { PaVoice } from './paVoice';
 import { LastLocalAnnouncementLoop } from './lastLocalAnnouncement';
 import { TapePlayback } from './tapePlayback';
 import { EvpAudio, type EvpSoundState } from './evpAudio';
+import { EasAudio } from './easAudio';
 import { settings } from '../settings';
 
 /*
@@ -31,6 +32,7 @@ export class AudioEngine {
   private rideMusic: RideMusic | null = null;
   private intercomVoice: Intercom | null = null;
   private paVoice: PaVoice | null = null;
+  private easAudio: EasAudio | null = null;
   private lastLocalAnnouncement: LastLocalAnnouncementLoop | null = null;
   private ducked: boolean = false;
   private rideSilenced: boolean = false;
@@ -132,6 +134,9 @@ export class AudioEngine {
 
       // Intelligible PA voice on the game bus: stopped on pause/tape, covered by mute and game volume.
       this.paVoice = new PaVoice(this.ac, this.masterGain);
+
+      // Original fictional Emergency Alert System synthesizer on the game bus.
+      this.easAudio = new EasAudio(this.ac, this.masterGain, this.whiteBuffer);
 
       // The 'last-local-announcement': a late-night conductor's voice over the intro, once per ride
       this.lastLocalAnnouncement = new LastLocalAnnouncementLoop(this.ac, this.masterGain, this.whiteBuffer);
@@ -240,6 +245,7 @@ export class AudioEngine {
     this.rideSilenced = true;
     this.stopTape();
     this.stopPaVoice();
+    this.easAudio?.stopAll();
     this.stopLastLocalAnnouncement(0);
     this.pauseMusic?.stop();
     this.rideMusic?.setPaused(true);
@@ -1361,6 +1367,36 @@ export class AudioEngine {
     this.noiseHit(now, 0.18, 1950, 2.4, 0.024);
     this.tone(620, now + 0.04, 0.14, 0.012, 'sine');
     this.noiseHit(now + 0.34, 0.14, 1550, 2.8, 0.018);
+  }
+
+  /** Spatialized passenger phone alert buzz & notification chirp during EAS Phase 1. */
+  public easPhoneAlert(pos?: { x: number; y: number; z: number }, pan = 0, pitchJitter = 0) {
+    if (this.rideSilenced) return;
+    this.easAudio?.playPhoneAlert(pos, pan, pitchJitter);
+  }
+
+  /** Broadcast-style fictional transit emergency attention tone from an overhead PA speaker. */
+  public easWarningTone(tier: 1 | 2 | 3, speakerPos?: { x: number; y: number; z: number }) {
+    if (this.rideSilenced) return;
+    this.easAudio?.playWarningTone(tier, speakerPos);
+  }
+
+  /** Three-burst fictional End-of-Message sign-off when the EAS broadcast clears. */
+  public easEndOfMessage(speakerPos?: { x: number; y: number; z: number }) {
+    if (this.rideSilenced) return;
+    this.easAudio?.playEndOfMessage(speakerPos);
+  }
+
+  /** Deteriorating synthetic PA voice cadence from an overhead speaker. */
+  public easSyntheticCadence(distortionTier: 0 | 1 | 2 | 3, speakerPos?: { x: number; y: number; z: number }) {
+    if (this.rideSilenced) return;
+    this.easAudio?.playSyntheticBroadcastCadence(distortionTier, speakerPos);
+  }
+
+  /** Breaker relay clunk when overhead power drops or returns at EAS climax. */
+  public easPowerRelay(powerOn: boolean) {
+    if (this.rideSilenced) return;
+    this.easAudio?.playPowerRelay(powerOn);
   }
 
   /**

@@ -142,6 +142,15 @@ export const EVP_SIGNALS: EvpSignalDef[] = [
     transcriptOffG: '…Track security channel 16. Signals confirmed. Unscheduled train visible on a closed track. Who authorized that train…',
     voice: 2,
   },
+  {
+    id: 'eas-civil-emergency',
+    title: '02:47 Civil Emergency Carrier',
+    stops: [8, 9, 10],
+    category: 'warning',
+    transcript:
+      '…CIVIL EMERGENCY 02:47… fourteen aboard {line} consist 5632… should be thirteen… [sub-carrier]: do not let the fourteenth rider off at {terminus}…',
+    voice: 3,
+  },
 ];
 
 /** A broadcast's title on the current route. */
@@ -379,6 +388,42 @@ export class EvpManager {
       this.recordT = 0;
     }
     return null;
+  }
+
+  /**
+   * Direct ambient capture while an Emergency Alert broadcast is echoing across the PA.
+   * Holding Record with the EVP recorder raised captures the corrupted EAS carrier tape
+   * without needing a separate dial lock.
+   */
+  public recordActiveEas(dt: number, gt: number, stopLabel: string, stop: number | null): EvpTape | null {
+    const sig = EVP_SIGNALS.find((s) => s.id === 'eas-civil-emergency');
+    if (!sig || !this.raised || !this.recording) return null;
+    if (this.tapes.some((t) => t.signalId === sig.id)) return null;
+    this.meter = Math.max(this.meter, 0.92);
+    this.recordT += dt;
+    if (this.recordT < EVP_RECORD_HOLD) return null;
+    this.recordT = 0;
+    const stationName = stop !== null ? routeManager.getStopName(stop) : undefined;
+    const tape: EvpTape = {
+      signalId: sig.id,
+      title: titleOf(sig),
+      stop: stopLabel,
+      routeId: routeManager.routeId,
+      ...(stationName ? { stationName } : {}),
+      freq: 'EAS PA',
+      transcript: transcriptOf(sig),
+      gt,
+    };
+    this.tapes.push(tape);
+    this.lastSaved = { title: tape.title, at: Date.now() };
+    const a = loadEvpArchive();
+    a[sig.id] = { first: a[sig.id]?.first ?? Date.now(), count: (a[sig.id]?.count ?? 0) + 1 };
+    saveEvpArchive(a);
+    if (Object.keys(a).length >= 3) {
+      unlockAchievement('tuning_pro');
+    }
+    this.changed();
+    return tape;
   }
 
   /** Test/debug helper: the frequency a broadcast sits on this run. */

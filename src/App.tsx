@@ -25,7 +25,7 @@ import type { CampaignCheckpoint } from './game/campaignCheckpoints';
 import { shakeCoverScale, SHAKE_BLEED_PX } from './graphics/shakeCover';
 import { haptics } from './game/haptics';
 import { GlitchPass } from './graphics/glitchPass';
-import { AdaptiveGraphicsGovernor, detectSoftwareWebGL } from './graphics/adaptiveGraphics';
+import { AdaptiveGraphicsGovernor, detectSoftwareWebGL, probeSoftwareWebGL } from './graphics/adaptiveGraphics';
 import { ensureSaveCompatibility } from './game/saveManager';
 import { modelLoader } from './graphics/modelLoader';
 import { HUD } from './components/HUD';
@@ -262,9 +262,13 @@ export default function App() {
     ensureSaveCompatibility();
     if (!containerRef.current) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    const preSoftGl = probeSoftwareWebGL();
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !preSoftGl,
+      powerPreference: 'high-performance',
+    });
     let lastQuality = settings.get().graphicsQuality;
-    const isSoftwareGl = detectSoftwareWebGL(renderer);
+    const isSoftwareGl = preSoftGl || detectSoftwareWebGL(renderer);
     const governor = new AdaptiveGraphicsGovernor({
       mode: lastQuality,
       isTouch,
@@ -288,6 +292,9 @@ export default function App() {
     const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 90);
     camera.rotation.order = 'YXZ';
 
+    // Track whether the current paused state has already rendered one settled frame (drops GPU to 0% while paused).
+    let pausedFrameRendered = false;
+
     // Base field of view; breathing narrows it slightly from here each frame.
     let baseFov = 68;
     const fit = () => {
@@ -300,6 +307,7 @@ export default function App() {
       camera.fov = baseFov;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      pausedFrameRendered = false;
     };
     fit();
     window.addEventListener('resize', fit);
@@ -307,7 +315,15 @@ export default function App() {
     // Create Engine instance
     const engine = new GameEngine(scene, camera, renderer, isTouch);
     engine.carBuilder.applyGraphicsQuality(initialGraphics.propDetail);
-    const glitchPass = new GlitchPass(renderer);
+    // Pre-compile WebGL shader programs once on hardware GPUs so the first gameplay pan never hitches.
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        /* ignore in stubbed environments */
+      }
+    }
+    const glitchPass = new GlitchPass(renderer, { samples: isSoftwareGl || isTouch ? 0 : 4 });
     // Registered after fit, so the renderer has its new size when the glitch target follows it.
     const fitGlitch = () => glitchPass.syncSize();
     window.addEventListener('resize', fitGlitch);
@@ -331,6 +347,7 @@ export default function App() {
       renderer.setSize(window.innerWidth, window.innerHeight);
       glitchPass.syncSize();
       engine.carBuilder.applyGraphicsQuality(state.propDetail);
+      pausedFrameRendered = false;
     };
     const unsubscribeQuality = settings.subscribe(() => {
       const nextQuality = settings.get().graphicsQuality;
@@ -356,6 +373,7 @@ export default function App() {
       fit();
       applyGraphicsState(governor.getState());
       glitchPass.syncSize();
+      pausedFrameRendered = false;
       triggerUpdate();
     };
     canvas.addEventListener('webglcontextlost', handleContextLost, false);
@@ -511,6 +529,19 @@ export default function App() {
         camera.fov = fov;
         camera.updateProjectionMatrix();
       }
+
+      // Skip GPU work entirely while backgrounded or after rendering a settled paused frame.
+      if (document.hidden) return;
+      if (engine.paused) {
+        if (pausedFrameRendered) return;
+        pausedFrameRendered = true;
+        renderer.render(scene, camera);
+        if (containerRef.current?.style.transform) {
+          containerRef.current.style.transform = '';
+        }
+        return;
+      }
+      pausedFrameRendered = false;
 
       // A few real lights follow the camera through the cars (see SubwayCarBuilder.updateLightPool).
       engine.carBuilder.updateLightPool(camera.position, deltaMs / 1000);

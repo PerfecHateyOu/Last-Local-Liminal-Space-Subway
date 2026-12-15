@@ -40,14 +40,14 @@ export function createAstraCar(): AstraCar {
   const wall = standard('#c7c6b9', 0.19, 0.54);
   const trim = brushedMaterial('#a9aaa1');
   const brushed = brushedMaterial('#c3c4b9', 0.67);
-  const chrome = new THREE.MeshStandardMaterial({ color: '#e2e4df', metalness: 0.96, roughness: 0.145 });
+  const chrome = new THREE.MeshPhongMaterial({ color: '#c8cbc4', specular: '#eceee8', shininess: 95 });
   const rubber = standard('#252a27', 0.09, 0.81);
   const joint = standard('#5d5e56', 0.27, 0.56);
   const ceiling = standard('#c9cdc3', 0.18, 0.68);
   const dark = standard('#353933', 0.45, 0.54);
   const seal = standard('#373c36', 0.13, 0.7);
   const shoe = standard('#7f7f72', 0.7, 0.31);
-  const seatMat = createSeatMaterial('standard');
+  const seatMat = createSeatMaterial('phong');
   const sideGlass = glassMaterial();
   const doorGlass = new THREE.MeshBasicMaterial({
     color: '#3f514c', transparent: true, opacity: 0.24, depthWrite: false, side: THREE.DoubleSide,
@@ -94,6 +94,40 @@ export function createAstraCar(): AstraCar {
   const leaves: AstraLeaf[] = [];
   const addWallPane = (p: Parts, s: number, xc: number, y: number, z: number, w: number, h: number, mat: THREE.Material, target?: string) =>
     p.face(s * xc, y, z, w, h, signRot(s), mat, target);
+
+  // Build reusable batched platform door leaf templates (left d=-1, right d=+1) once so all 4 bays share geometries.
+  const platformLeafTemplates = new Map<number, THREE.Group>();
+  const buildPlatformLeafTemplate = (d: number): THREE.Group => {
+    const existing = platformLeafTemplates.get(d);
+    if (existing) {
+      const clone = new THREE.Group();
+      for (const child of existing.children) {
+        if (child instanceof THREE.Mesh) {
+          clone.add(new THREE.Mesh(child.geometry, child.material));
+        }
+      }
+      return clone;
+    }
+    const side = 1;
+    const door = new Parts();
+    const cz = d * 0.367;
+    const ww = 0.734;
+    door.box(side * 1.587, 0.438, cz, 0.075, 0.876, ww, brushed, 'doors');
+    door.box(side * 1.587, 1.845, cz, 0.075, 0.2, ww, brushed, 'doors');
+    for (const e of [-1, 1]) door.box(side * 1.587, 1.31, cz + e * 0.298, 0.075, 0.88, 0.135, brushed, 'doors');
+    for (const v of [-1, 1]) {
+      door.box(side * 1.541, 1.305 + v * 0.44, cz, 0.032, 0.039, 0.508, rubber, 'doors');
+      door.box(side * 1.541, 1.305, cz + v * 0.253, 0.032, 0.898, 0.039, rubber, 'doors');
+    }
+    addWallPane(door, side, 1.586, 1.31, cz, 0.478, 0.849, doorGlass, 'doors');
+    door.box(side * 1.54, 0.969, cz - d * 0.358, 0.034, 1.91, 0.019, rubber, 'doors');
+    door.box(side * 1.542, 0.139, cz, 0.022, 0.264, 0.701, brushed, 'doors');
+    addWallPane(door, side, 1.542, 0.738, cz, 0.318, 0.047, stickers, 'doors');
+    for (const e of [-1, 1]) door.box(side * 1.535, 0.713, cz + e * 0.168, 0.009, 0.009, 0.009, rubber, 'doors');
+    const obj = door.batch(false);
+    platformLeafTemplates.set(d, obj);
+    return obj;
+  };
 
   for (const side of [-1, 1]) {
     for (let k = 0; k < spans.length; k++) {
@@ -151,29 +185,27 @@ export function createAstraCar(): AstraCar {
         parts.box(side * 1.6, 0.973, z + d * 0.755, 0.134, 1.95, 0.046, brushed, 'doors');
         parts.box(side * 1.61, 0.018, z, 0.3, 0.028, width, trim, 'doors');
         // Only the platform side (Astra +X, our far wall) slides. Near leaves batch into the shell.
-        const isPlatform = side > 0;
-        const door = isPlatform ? new Parts() : parts;
-        const center = d * 0.367;
-        const cz = isPlatform ? center : z + center;
-        const ww = 0.734;
-        door.box(side * 1.587, 0.438, cz, 0.075, 0.876, ww, brushed, 'doors');
-        door.box(side * 1.587, 1.845, cz, 0.075, 0.2, ww, brushed, 'doors');
-        for (const e of [-1, 1]) door.box(side * 1.587, 1.31, cz + e * 0.298, 0.075, 0.88, 0.135, brushed, 'doors');
-        for (const v of [-1, 1]) {
-          door.box(side * 1.541, 1.305 + v * 0.44, cz, 0.032, 0.039, 0.508, rubber, 'doors');
-          door.box(side * 1.541, 1.305, cz + v * 0.253, 0.032, 0.898, 0.039, rubber, 'doors');
-        }
-        addWallPane(door, side, 1.586, 1.31, cz, 0.478, 0.849, doorGlass, 'doors');
-        door.box(side * 1.54, 0.969, cz - d * 0.358, 0.034, 1.91, 0.019, seal, 'doors');
-        door.box(side * 1.542, 0.139, cz, 0.022, 0.264, 0.701, trim, 'doors');
-        addWallPane(door, side, 1.542, 0.738, cz, 0.318, 0.047, stickers, 'doors');
-        for (const e of [-1, 1]) door.box(side * 1.535, 0.713, cz + e * 0.168, 0.009, 0.009, 0.009, dark, 'doors');
-        if (isPlatform) {
-          const obj = door.batch(false);
+        if (side > 0) {
+          const obj = buildPlatformLeafTemplate(d);
           obj.position.z = z;
           placeDoor(obj);
           root.add(obj);
           leaves.push({ g: obj, x0: z, side: d });
+        } else {
+          const cz = z + d * 0.367;
+          const ww = 0.734;
+          parts.box(side * 1.587, 0.438, cz, 0.075, 0.876, ww, brushed, 'doors');
+          parts.box(side * 1.587, 1.845, cz, 0.075, 0.2, ww, brushed, 'doors');
+          for (const e of [-1, 1]) parts.box(side * 1.587, 1.31, cz + e * 0.298, 0.075, 0.88, 0.135, brushed, 'doors');
+          for (const v of [-1, 1]) {
+            parts.box(side * 1.541, 1.305 + v * 0.44, cz, 0.032, 0.039, 0.508, rubber, 'doors');
+            parts.box(side * 1.541, 1.305, cz + v * 0.253, 0.032, 0.898, 0.039, rubber, 'doors');
+          }
+          addWallPane(parts, side, 1.586, 1.31, cz, 0.478, 0.849, doorGlass, 'doors');
+          parts.box(side * 1.54, 0.969, cz - d * 0.358, 0.034, 1.91, 0.019, seal, 'doors');
+          parts.box(side * 1.542, 0.139, cz, 0.022, 0.264, 0.701, trim, 'doors');
+          addWallPane(parts, side, 1.542, 0.738, cz, 0.318, 0.047, stickers, 'doors');
+          for (const e of [-1, 1]) parts.box(side * 1.535, 0.713, cz + e * 0.168, 0.009, 0.009, 0.009, dark, 'doors');
         }
       }
     }

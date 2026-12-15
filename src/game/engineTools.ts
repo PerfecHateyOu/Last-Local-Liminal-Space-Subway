@@ -3,6 +3,7 @@
  * door. Split out of gameState.ts; GameEngine keeps thin wrappers with the same names, so
  * window.__G and the e2e tests see no change.
  */
+import * as THREE from "three";
 import { SUS } from "../constants";
 import { audioEngine } from "../audio/audioEngine";
 import { polaroidManager } from "./polaroidManager";
@@ -10,6 +11,9 @@ import { evp, EVP_SIGNALS } from "./evpManager";
 import { passengerBehavior } from "./passengerBehavior";
 import { routeManager } from "./routeManager";
 import type { GameEngine } from "./gameState";
+
+const EAS_CAM_DIR = new THREE.Vector3();
+const EAS_PROBE = new THREE.Vector3();
 
 /** Chance a tape played out loud makes a parent who wasn't watching turn to look. */
 const TAPE_GLANCE_CHANCE = 0.5;
@@ -170,6 +174,38 @@ export function takePolaroidPhoto(G: GameEngine) {
   );
   if (!photo) return null;
   G.nextShotAt = G.GT + SHUTTER_COOLDOWN;
+
+  // Check whether the player photographed an active red/amber EAS electronic display
+  if (G.easDirector.isActive() && G.carBuilder.easProps) {
+    const anchors = G.carBuilder.easProps.ledDisplayAnchors;
+    const camPos = G.camera.position;
+    G.camera.getWorldDirection(EAS_CAM_DIR);
+    let displayInFrame = false;
+    for (let i = 0; i < anchors.length; i++) {
+      anchors[i].getWorldPosition(EAS_PROBE);
+      const dist = camPos.distanceTo(EAS_PROBE);
+      if (dist > 16) continue;
+      EAS_PROBE.sub(camPos).normalize();
+      if (EAS_CAM_DIR.dot(EAS_PROBE) > 0.72) {
+        displayInFrame = true;
+        break;
+      }
+    }
+    if (displayInFrame && G.easDirector.notifyDisplayPhotographed({ freePlay: G.freePlay })) {
+      G.emitVisualCue('[EAS red display captured on film]', 2.8, 'essential');
+      if (!G.freePlay) {
+        G.rideCollector.addEvent({
+          kind: 'evidence',
+          t: G.GT,
+          stop: seg ? `${seg.stop}${seg.b ? 'b' : ''}` : String(G.bandStop),
+          title: 'Photographed Civil Emergency LED display',
+          detail: 'Unlocked unique EAS broadcast evidence fragment.',
+          tone: 'good',
+        });
+      }
+    }
+  }
+
   if (!G.freePlay) {
     const carLabel = G.currentCarIndex === 0 ? 'Car A' : G.currentCarIndex === 2 ? 'Car C' : 'Car B';
     G.rideCollector.addEvent({

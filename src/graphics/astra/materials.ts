@@ -26,6 +26,18 @@ function noise(seed: number) {
 let cachedFloorTex: T.CanvasTexture | null = null
 let cachedBrushedTex: T.CanvasTexture | null = null
 let cachedGlassTex: T.CanvasTexture | null = null
+const cachedStaticTextures = new Map<string, T.CanvasTexture>()
+const sharedTextureSet = new Set<T.Texture>()
+
+function cachedSignTexture(key: string, width: number, height: number, fn: (c: CanvasRenderingContext2D) => void) {
+  let tex = cachedStaticTextures.get(key)
+  if (!tex) {
+    tex = canvas(width, height, fn)
+    cachedStaticTextures.set(key, tex)
+    sharedTextureSet.add(tex)
+  }
+  return new T.MeshBasicMaterial({ map: tex, toneMapped: true })
+}
 
 export function environmentMap() {
   const tex = canvas(768, 384, c => {
@@ -124,7 +136,7 @@ function dot(c:CanvasRenderingContext2D,x:number,y:number,r:number,col:string) {
 }
 
 export function routeMap(changed=false) {
-  return signTexture(1536,200,c=>{
+  return cachedSignTexture(`routeMap:${changed ? 1 : 0}`,1536,200,c=>{
     c.fillStyle='#e5e3d5'
     c.fillRect(0,0,1536,200)
     c.fillStyle='#343c36'
@@ -156,7 +168,7 @@ export function routeMap(changed=false) {
 }
 
 export function adPoster(index:number, altered=false) {
-  return signTexture(640,240,c=>{
+  return cachedSignTexture(`adPoster:${index}:${altered ? 1 : 0}`,640,240,c=>{
     if(index===0){
       c.fillStyle=altered?'#aa6139':'#cfc8a5'
       c.fillRect(0,0,640,240)
@@ -233,42 +245,56 @@ export function adPoster(index:number, altered=false) {
   })
 }
 
+export type LedSignStyle = 'normal' | 'eas_red' | 'eas_amber'
+
 interface LedSignEntry {
   tex: T.CanvasTexture
   ctx: CanvasRenderingContext2D
   text: string
+  mode: LedSignStyle
+  scrollStep: number
 }
 
 const ledRegistry: LedSignEntry[] = []
 
-export function paintLedSign(c:CanvasRenderingContext2D, text:string){
-  c.fillStyle='#14170f'
+export function paintLedSign(c:CanvasRenderingContext2D, text:string, mode:LedSignStyle='normal', scrollPx=0){
+  const isRed=mode==='eas_red'
+  const isAmber=mode==='eas_amber'
+  c.fillStyle=isRed?'#1b0707':isAmber?'#1a1106':'#14170f'
   c.fillRect(0,0,672,74)
   c.textBaseline='middle'
-  c.font='900 58px Arial, sans-serif'
-  c.fillStyle='#ffc060'
-  c.shadowColor='#ffab40'
-  c.shadowBlur=2
+  c.font=(isRed||isAmber)?'900 46px Arial, sans-serif':'900 58px Arial, sans-serif'
+  c.fillStyle=isRed?'#ff3b30':isAmber?'#ffb020':'#ffc060'
+  c.shadowColor=isRed?'#ff1f14':isAmber?'#ff9900':'#ffab40'
+  c.shadowBlur=isRed?4:2
   const msg=text.toUpperCase()
   const w=c.measureText(msg).width
-  const scale=w>0?Math.min(1,644/w):1
   c.save()
-  c.translate(336,38)
-  c.scale(scale,1)
-  c.textAlign='center'
-  c.fillText(msg,0,0)
+  if((isRed||isAmber)&&w>620){
+    const span=Math.max(672,w+96)
+    const offset=((scrollPx%span)+span)%span
+    c.textAlign='left'
+    c.fillText(msg,672-offset,38)
+    if(672-offset+span<1400)c.fillText(msg,672-offset+span,38)
+  }else{
+    const scale=w>0?Math.min(1,644/w):1
+    c.translate(336,38)
+    c.scale(scale,1)
+    c.textAlign='center'
+    c.fillText(msg,0,0)
+  }
   c.restore()
   c.shadowBlur=0
-  c.fillStyle='rgba(19,19,10,.34)'
+  c.fillStyle=isRed?'rgba(28,6,6,.36)':'rgba(19,19,10,.34)'
   for(let x=0;x<672;x+=4)c.fillRect(x,0,1,74)
   for(let y=0;y<74;y+=4)c.fillRect(0,y,672,1)
 }
 
 export function ledSign(text:string){
-  const mat=signTexture(672,74,c=>paintLedSign(c,text))
+  const mat=signTexture(672,74,c=>paintLedSign(c,text,'normal',0))
   const tex=mat.map as T.CanvasTexture
   const ctx=(tex.image as HTMLCanvasElement).getContext('2d')!
-  const entry:LedSignEntry={tex,ctx,text}
+  const entry:LedSignEntry={tex,ctx,text,mode:'normal',scrollStep:0}
   ledRegistry.push(entry)
   mat.addEventListener('dispose',()=>{
     const idx=ledRegistry.indexOf(entry)
@@ -278,17 +304,20 @@ export function ledSign(text:string){
   return mat
 }
 
-export function setLedSignText(text:string){
+export function setLedSignText(text:string, mode:LedSignStyle='normal', scrollPx=0){
+  const step=mode==='normal'?0:Math.floor(scrollPx/12)
   for(const entry of ledRegistry){
-    if(entry.text===text)continue
-    paintLedSign(entry.ctx,text)
+    if(entry.text===text&&entry.mode===mode&&entry.scrollStep===step)continue
+    paintLedSign(entry.ctx,text,mode,step*12)
     entry.text=text
+    entry.mode=mode
+    entry.scrollStep=step
     entry.tex.needsUpdate=true
   }
 }
 
 export function label(text:string,bg:string,fg:string,width=512,height=96){
-  return signTexture(width,height,c=>{
+  return cachedSignTexture(`label:${text}|${bg}|${fg}|${width}|${height}`,width,height,c=>{
     c.fillStyle=bg
     c.fillRect(0,0,width,height)
     c.font='bold '+Math.floor(height*.65)+'px Arial'
@@ -301,7 +330,7 @@ export function label(text:string,bg:string,fg:string,width=512,height=96){
 
 export function releaseMaterial(material:T.Material){
   for(const value of Object.values(material)){
-    if(value instanceof T.Texture)value.dispose()
+    if(value instanceof T.Texture && !sharedTextureSet.has(value))value.dispose()
   }
   material.dispose()
 }
