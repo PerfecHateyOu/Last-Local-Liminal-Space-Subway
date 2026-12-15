@@ -111,6 +111,7 @@ import {
 import { PassengerScheduler } from './passengerScheduler';
 import { EncounterDirector, type ScriptedEncounterDef } from './encounterDirector';
 import { EndingVignettePlayer } from './endingVignettes';
+import { EasDirector, EAS_VARIANTS, type EasVariantId } from './easManager';
 import {
   MIN_ANOMALY_NOTICE_SEC,
   topSpeedFor,
@@ -351,9 +352,14 @@ export class GameEngine {
   public keyHintShown: boolean = false;
   public passengerScheduler = new PassengerScheduler();
   public encounterDirector = new EncounterDirector();
+  public easDirector = new EasDirector();
   public endingVignette = new EndingVignettePlayer();
   private observedPassengersThisRide = new Set<PassengerId>();
   private stopDwellElapsed = 0;
+  private easSpeedScale = 1;
+  private easBlackoutAmount = 0;
+  private easSeatedTimer = 0;
+  private easLastCaptionKey = '';
 
   // Audio & Atmosphere Timers
   public subUntil: number = 0;
@@ -802,6 +808,12 @@ export class GameEngine {
     this.ambientHorror.reset(this.ambientCallbacks, this.rideSeed);
     this.passengerScheduler.reset();
     this.encounterDirector.reset();
+    this.easDirector.reset();
+    this.easSpeedScale = 1;
+    this.easBlackoutAmount = 0;
+    this.easSeatedTimer = 0;
+    this.easLastCaptionKey = '';
+    this.carBuilder.setAdFlicker(0);
     this.endingVignette.stop();
     this.observedPassengersThisRide.clear();
     this.stopDwellElapsed = 0;
@@ -1346,6 +1358,14 @@ export class GameEngine {
       { freePlay: this.freePlay }
     );
     this.encounterDirector.planSegment(seg, { freePlay: this.freePlay, tutorial: !!this.tutorial });
+    this.easDirector.planSegment({
+      stop: seg.stop,
+      isB: seg.b,
+      isFalseStop: seg.type === 'false',
+      freePlay: this.freePlay,
+      tutorial: !!this.tutorial,
+      seedHash: this.rideSeed,
+    });
     if (!this.freePlay && !evp.hasRecorder && (seg.stop > 6 || (seg.stop === 6 && seg.b))) {
       this.sched(6.0, () => this.giveRecorder('train'));
     }
@@ -2421,8 +2441,8 @@ export class GameEngine {
     let pos = this.odo;
 
     if (this.phase === 'ride' && seg) {
-      if (this.freePlay && this.freePlayCruiseHold && this.ts >= TA) {
-        speed = this.topSpeed;
+      if ((this.freePlay && this.freePlayCruiseHold && this.ts >= TA) || (this.easDirector.isActive() && this.ts >= TA)) {
+        speed = this.topSpeed * (this.easDirector.isActive() ? this.easSpeedScale : 1);
         const drift = speed * dt;
         this.odo += drift;
         this.carBuilder.stA.baseX += drift;
@@ -2834,8 +2854,12 @@ export class GameEngine {
     );
     const approachingStation =
       this.phase === 'ride' && !!seg && this.ts >= this.segLen(seg) - TD && this.speed > 0.3;
+    const easFrozen =
+      this.easDirector.phase === 'phase1_interruption' ||
+      this.easDirector.phase === 'phase2_broadcast' ||
+      this.easDirector.phase === 'phase3_contradiction';
     carLife.update(everyone, {
-      dt,
+      dt: easFrozen ? 0 : dt,
       gt: this.GT,
       speed: this.speed,
       topSpeed: this.topSpeed,
@@ -2946,7 +2970,214 @@ export class GameEngine {
       this.addSus(SUS.visible, `Played a tape out loud while ${watcher.label} was watching`, watcher);
       this.tapePlaying.charged = true;
     }
-    const tape = evp.update(dt, this.phase === 'ride' && seg ? seg.stop : null, this.GT, seg ? `${seg.stop}${seg.b ? 'b' : ''}` : '');
+    // Emergency Alert System (EAS) Director — 4-phase Civil Emergency & Free Play variants
+    if (seg && this.phase === 'ride' && !this.cutsceneActive && !this.tutorial) {
+      const eas = this.easDirector.update(dt, {
+        segStop: seg.stop,
+        segElapsed: this.ts,
+        inCruise: this.ts >= TA && this.ts < this.segLen(seg) - TD - 6,
+        carIndex: this.currentCarIndex,
+        playerSeated: this.standingEyeHeight !== null,
+        flashingAllowed: settings.effectiveEasFlashing(),
+        freePlay: this.freePlay,
+      });
+      this.easSpeedScale = eas.speedScale;
+      this.easBlackoutAmount = eas.blackoutAmount;
+
+      const capKey = eas.caption ? `${eas.caption.phase}:${eas.caption.body}` : '';
+      if (capKey !== this.easLastCaptionKey) {
+        this.easLastCaptionKey = capKey;
+        this.notifyUI();
+      }
+
+      if (eas.phoneBurstIndex >= 0) {
+        const riders = everyone.filter((p) => p.g.visible);
+        const rider = riders.length ? riders[eas.phoneBurstIndex % riders.length] : null;
+        if (rider) {
+          rider.g.getWorldPosition(this.tmpVec1);
+          const pan = Math.max(-1, Math.min(1, (this.tmpVec1.x - this.camera.position.x) / 8));
+          audioEngine.easPhoneAlert(
+            { x: this.tmpVec1.x, y: 1.0, z: this.tmpVec1.z },
+            pan,
+            (eas.phoneBurstIndex - 2.5) * 0.28
+          );
+        } else {
+          audioEngine.easPhoneAlert(undefined, (eas.phoneBurstIndex - 2.5) * 0.32, (eas.phoneBurstIndex - 2.5) * 0.25);
+        }
+        if (eas.phoneBurstIndex === 0) {
+          this.emitVisualCue('[Emergency alerts buzzing across passenger phones]', 2.8, 'essential');
+        }
+      }
+
+      if (eas.cutConductorPa) {
+        audioEngine.stopPaVoice();
+        this.paText = '';
+        this.emitVisualCue('[Conductor PA abruptly cuts off]', 2.2, 'essential');
+      }
+
+      if (eas.playWarningTone !== 0) {
+        audioEngine.easWarningTone(eas.playWarningTone, { x: this.camera.position.x, y: 2.38, z: 0 });
+        if (settings.effectiveEasFlashing()) {
+          this.triggerGlitch('decoy');
+        }
+      }
+
+      if (eas.speakPhase > 0 && eas.variantId) {
+        const vDef = EAS_VARIANTS[eas.variantId];
+        const beat =
+          eas.speakPhase === 2 ? vDef.phase2 : eas.speakPhase === 3 ? vDef.phase3 : vDef.phase4;
+        audioEngine.easSyntheticCadence(beat.distortionTier, { x: this.camera.position.x, y: 2.38, z: 0 });
+        audioEngine.speakPA(beat.lines[0]);
+      }
+
+      if (eas.blackoutEdge === 'off') {
+        audioEngine.easPowerRelay(false);
+        this.emitVisualCue('[Car overhead lights cut out]', 2.4, 'essential');
+      } else if (eas.blackoutEdge === 'restore') {
+        audioEngine.easPowerRelay(true);
+        this.emitVisualCue('[Overhead lights return — one phone still glows red]', 3.0, 'essential');
+      }
+
+      if (eas.active && eas.ledText) {
+        this.carBuilder.setLedSign(eas.ledText, eas.ledMode, eas.ledScrollPx);
+      } else if (eas.completedNow) {
+        audioEngine.easEndOfMessage({ x: this.camera.position.x, y: 2.38, z: 0 });
+        this.carBuilder.setAdFlicker(0);
+        this.updateLedSign();
+        if (!this.freePlay && this.easDirector.ignoredEscalation) {
+          this.rideCollector.addEvent({
+            kind: 'evidence',
+            t: this.GT,
+            stop: `${seg.stop}${seg.b ? 'b' : ''}`,
+            title: 'Weathered Civil Emergency without escalating',
+            detail: 'Ignored contradictory directives until the broadcast cleared.',
+            tone: 'good',
+          });
+        }
+      }
+
+      if (eas.active) {
+        this.carBuilder.setAdFlicker(eas.adFlicker);
+      }
+
+      if (eas.passengersStareAtPlayer) {
+        const turnRate = 1 - Math.exp(-1.8 * dt);
+        for (let i = 0; i < everyone.length; i++) {
+          const person = everyone[i];
+          if (!person.g.visible) continue;
+          const [ty, tp] = this.aimLocal(person, this.camera.position);
+          const clampedY = Math.max(-1.35, Math.min(1.35, ty));
+          person.head.rotation.y += (clampedY - person.head.rotation.y) * turnRate;
+          person.head.rotation.x += (tp - person.head.rotation.x) * turnRate;
+        }
+      }
+
+      if (eas.active) {
+        if (eas.phase === 'phase2_broadcast' && this.standingEyeHeight !== null) {
+          this.easSeatedTimer += dt;
+          if (this.easSeatedTimer >= 4.0 && this.easDirector.notifyRemainSeated()) {
+            this.sus = Math.max(0, this.sus - 4);
+            this.emitVisualCue('[Remained seated — suspicion eased]', 2.4, 'essential');
+          }
+        } else {
+          this.easSeatedTimer = 0;
+        }
+
+        if (
+          (this.currentCarIndex === 0 || this.currentCarIndex === 2) &&
+          this.easDirector.notifyCarChange(this.currentCarIndex, { freePlay: this.freePlay })
+        ) {
+          const carLabel = this.currentCarIndex === 0 ? 'Car A' : 'Car C';
+          this.emitVisualCue(`[Alternate EAS broadcast detected in ${carLabel}]`, 3.0, 'essential');
+          if (!this.freePlay) {
+            this.rideCollector.addEvent({
+              kind: 'evidence',
+              t: this.GT,
+              stop: `${seg.stop}${seg.b ? 'b' : ''}`,
+              title: `Alternate EAS broadcast in ${carLabel}`,
+              detail: 'Discovered car-isolated quarantine message.',
+              tone: 'good',
+            });
+          }
+        }
+
+        if (
+          eas.windowsBlack &&
+          this.gazeTid &&
+          this.gazeTid.startsWith('win:') &&
+          this.dwell >= 0.65 &&
+          this.easDirector.notifyWindowLook({ freePlay: this.freePlay })
+        ) {
+          this.san = Math.max(0, this.san - 5);
+          audioEngine.uncannyPaStatic();
+          this.emitVisualCue('[Something is pressed against the blackened glass]', 3.0, 'essential');
+          if (!this.freePlay) {
+            this.rideCollector.addEvent({
+              kind: 'evidence',
+              t: this.GT,
+              stop: `${seg.stop}${seg.b ? 'b' : ''}`,
+              title: 'Witnessed entity outside blackened window',
+              detail: 'Broke the "Do not look outside" emergency directive.',
+              tone: 'bad',
+            });
+          }
+        }
+
+        if (eas.strangerVisible && this.carBuilder.easProps) {
+          this.carBuilder.easProps.strangerGroup.getWorldPosition(this.tmpVec1);
+          const dist = this.camera.position.distanceTo(this.tmpVec1);
+          if (dist <= 3.2 && this.easDirector.notifyApproachStranger({ freePlay: this.freePlay })) {
+            this.san = Math.max(0, this.san - 6);
+            audioEngine.uncannyPaStatic();
+            if (settings.effectiveEasFlashing()) this.triggerGlitch('decoy');
+            this.emitVisualCue('[The fourteenth passenger tilts its head silently]', 3.2, 'essential');
+            if (!this.freePlay) {
+              this.rideCollector.addEvent({
+                kind: 'evidence',
+                t: this.GT,
+                stop: `${seg.stop}${seg.b ? 'b' : ''}`,
+                title: 'Approached the fourteenth passenger',
+                detail: 'No reflection, no ticket — triggered close-range EAS encounter.',
+                tone: 'bad',
+              });
+            }
+          }
+        }
+      }
+
+      this.carBuilder.easProps?.update({
+        windowsBlack: eas.windowsBlack,
+        strangerVisible: eas.strangerVisible,
+        strangerApproached: this.easDirector.approachedStranger,
+        windowEntityVisible: eas.windowEntityVisible,
+        windowEntityX: this.camera.position.x,
+        lingeringPhoneAlert: eas.lingeringPhoneAlert,
+        time: this.GT,
+      });
+    } else if (this.carBuilder.easProps) {
+      this.easSpeedScale = 1;
+      this.easBlackoutAmount = 0;
+      this.carBuilder.easProps.update({
+        windowsBlack: false,
+        strangerVisible: false,
+        strangerApproached: false,
+        windowEntityVisible: false,
+        windowEntityX: 0,
+        lingeringPhoneAlert: this.easDirector.phase === 'aftermath',
+        time: this.GT,
+      });
+    }
+
+    const easTape =
+      this.easDirector.isActive() && evp.raised && evp.recording
+        ? evp.recordActiveEas(dt, this.GT, seg ? `${seg.stop}${seg.b ? 'b' : ''}` : '', seg ? seg.stop : null)
+        : null;
+    if (easTape) {
+      this.easDirector.notifyBroadcastRecorded({ freePlay: this.freePlay });
+    }
+    const tape =
+      easTape ??
+      evp.update(dt, this.phase === 'ride' && seg ? seg.stop : null, this.GT, seg ? `${seg.stop}${seg.b ? 'b' : ''}` : '');
     const nowEvpLocked = evp.raised && !!evp.locked;
     if (nowEvpLocked && !this.evpWasLocked) {
       this.emitVisualCue('[Radio carrier signal locked]', 2.0, 'essential');
@@ -3276,7 +3507,8 @@ export class GameEngine {
   private applyLighting() {
     const cb = this.carBuilder;
     const doorTick = this.GT < this.flickerUntil && !settings.effectsReduced();
-    const k = this.dim;
+    const easBlackout = this.easBlackoutAmount || 0;
+    const k = this.dim * (1 - easBlackout * 0.92);
     const mood = this.freePlay ? FREE_PLAY_LIGHTING_PROFILES[this.freePlayCtrl.lighting] : FREE_PLAY_LIGHTING_PROFILES.midnight;
 
     cb.carLights.forEach((l) => {
@@ -3286,8 +3518,9 @@ export class GameEngine {
     cb.hemiLight.intensity = 0.65 * (0.55 + 0.45 * k) * (1 - this.tier * 0.07) * mood.hemiIntensity;
     const tube = this.tubeFlicker && this.GT < this.tubeFlicker.until ? this.tubeFlicker.i : -1;
     const ambientTube = this.ambientHorror.stutterTubeIndex;
+    const easOut = easBlackout > 0.75;
     cb.lightSegs.forEach(
-      (l, i) => (l.m.visible = !(doorTick && l.doorTube) && i !== tube && i !== ambientTube && !(this.GT < (this.bulbOut[i] ?? -1))),
+      (l, i) => (l.m.visible = !easOut && !(doorTick && l.doorTube) && i !== tube && i !== ambientTube && !(this.GT < (this.bulbOut[i] ?? -1))),
     );
   }
 
@@ -3395,6 +3628,29 @@ export class GameEngine {
       this.seatEaseOffset.z = prevZ - this.eyePos.z;
     }
     audioEngine.seatFoley('stand');
+    if (this.easDirector.notifyContradictionFollowed()) {
+      this.san = Math.max(0, this.san - 7);
+      if (settings.effectiveEasFlashing()) this.triggerGlitch('decoy');
+      this.emitVisualCue('[Followed contradictory directive — pulse spiking]', 2.8, 'essential');
+    }
+    this.notifyUI();
+  }
+
+  /** Trigger or clear any EAS broadcast variant on demand in Free Play 2.0. */
+  public triggerFreePlayEas(variantId: EasVariantId | null) {
+    if (!this.freePlay) return;
+    if (!variantId) {
+      this.easDirector.cancel();
+      this.easSpeedScale = 1;
+      this.easBlackoutAmount = 0;
+      this.easLastCaptionKey = '';
+      this.carBuilder.setAdFlicker(0);
+      this.updateLedSign();
+      this.notifyUI();
+      return;
+    }
+    this.easDirector.triggerVariant(variantId, { freePlay: true });
+    this.easLastCaptionKey = '';
     this.notifyUI();
   }
 
