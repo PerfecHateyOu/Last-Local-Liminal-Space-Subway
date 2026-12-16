@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { buildRideReport, isValidRideReport } from '../../src/game/rideReports';
+import { normalizeEndings } from '../../src/game/saveShapes';
 import {
   ensureSaveCompatibility,
   exportSaveBundle,
@@ -763,7 +764,7 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, freshStore)).toEqual(endings1);
 
     // Invalid entry in gtrain-endings falls back to valid entry in courtSq_endingsArchive,
-    // while invalid-only entry in gtrain-endings is stripped cleanly.
+    // while invalid-only entries in gtrain-endings are preserved non-destructively in storage.
     resetSaveManagerStateForTests();
     const repairStore = new MemoryStorage();
     repairStore.setItem(SAVE_META_KEY, JSON.stringify({ version: SAVE_SCHEMA_VERSION, status: 'ready', migratedAt: 1 }));
@@ -785,7 +786,47 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, repairStore)).toEqual({
       civilian_extraction: { id: 'civilian_extraction', discoveredAt: 99, count: 2 },
       dawn_horizon: { id: 'dawn_horizon', discoveredAt: 200, count: 1 },
+      exposed: { discoveredAt: 300, count: 0 },
+    });
+    // Game reads still ignore the invalid entry and export -> import still round-trips cleanly
+    expect(
+      normalizeEndings(
+        safeReadJson<unknown>('gtrain-endings', null, repairStore),
+        safeReadJson<unknown>('courtSq_endingsArchive', null, repairStore),
+        1710000020000
+      )
+    ).toEqual({
+      civilian_extraction: { id: 'civilian_extraction', discoveredAt: 99, count: 2 },
+      dawn_horizon: { id: 'dawn_horizon', discoveredAt: 200, count: 1 },
+    });
+    const mixedExport = exportSaveBundle(repairStore, 1710000021000);
+    const mixedImportStore = new MemoryStorage();
+    expect(importSaveBundle(JSON.stringify(mixedExport), mixedImportStore, 1710000022000).ok).toBe(true);
+    expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, mixedImportStore)).toEqual({
+      civilian_extraction: { id: 'civilian_extraction', discoveredAt: 99, count: 2 },
+      dawn_horizon: { id: 'dawn_horizon', discoveredAt: 200, count: 1 },
     });
   });
-});
 
+  it('preserves invalid recognized ending entries during save migration without overwriting gtrain-endings with {}', () => {
+    const store = new MemoryStorage();
+    const rawInvalid = JSON.stringify({
+      exposed: { discoveredAt: 1700000600000, count: 0 },
+      collapse: { discoveredAt: 1700000700000, count: -3 },
+    });
+    store.setItem('gtrain-endings', rawInvalid);
+
+    // Initial migration must not delete invalid entries or overwrite gtrain-endings with {}
+    const first = ensureSaveCompatibility(store, 1710000030000);
+    expect(first.status).toBe('migrated');
+    expect(store.getItem('gtrain-endings')).toBe(rawInvalid);
+
+    // Subsequent up-to-date pass must also leave the original invalid entries intact
+    const second = ensureSaveCompatibility(store, 1710000035000);
+    expect(second.status).toBe('up_to_date');
+    expect(store.getItem('gtrain-endings')).toBe(rawInvalid);
+
+    // Gameplay normalization still excludes the invalid entries rather than fabricating discoveries
+    expect(normalizeEndings(safeReadJson<unknown>('gtrain-endings', null, store), null, 1710000035000)).toEqual({});
+  });
+});

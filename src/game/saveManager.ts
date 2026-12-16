@@ -13,7 +13,7 @@
  * - Interrupted migrations (`status: 'migrating'`) recover cleanly on next boot.
  */
 
-import { RIDE_REPORT_ENDING_IDS, sanitizeRideReports } from './rideReportSchema';
+import { sanitizeRideReports } from './rideReportSchema';
 import { hasUnsafeObjectKey, isValidSavePayload, normalizeEndings } from './saveShapes';
 
 export const SAVE_SCHEMA_VERSION = 1;
@@ -167,7 +167,6 @@ export function ensureSaveCompatibility(
 
   readOnlyMode = false;
 
-  const knownEndingIds = new Set<string>(RIDE_REPORT_ENDING_IDS);
   const repairEndings = () => {
     const primary = safeReadJson<unknown>('gtrain-endings', null, storage);
     const legacy = safeReadJson<unknown>('courtSq_endingsArchive', null, storage);
@@ -176,16 +175,12 @@ export function ensureSaveCompatibility(
       primary && typeof primary === 'object' && !Array.isArray(primary)
         ? (primary as Record<string, unknown>)
         : null;
-    const hasNormalized = Object.keys(endings).length > 0;
-    const hasInvalidKnownPrimary =
-      stored !== null && Object.keys(stored).some((k) => knownEndingIds.has(k) && !(k in endings));
 
-    if (hasNormalized || hasInvalidKnownPrimary) {
+    if (Object.keys(endings).length > 0) {
       const next: Record<string, unknown> = {};
       if (stored) {
         for (const [k, v] of Object.entries(stored)) {
           if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-          if (knownEndingIds.has(k)) continue;
           next[k] = v;
         }
       }
