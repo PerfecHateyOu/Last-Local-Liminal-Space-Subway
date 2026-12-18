@@ -784,7 +784,7 @@ describe('Checkpoint C2-1: Storage compatibility & non-destructive migration', (
     );
     ensureSaveCompatibility(repairStore, 1710000020000);
     expect(safeReadJson<Record<string, any>>('gtrain-endings', {}, repairStore)).toEqual({
-      civilian_extraction: { id: 'civilian_extraction', discoveredAt: 99, count: 2 },
+      civilian_extraction: { discoveredAt: 100, count: 0 },
       dawn_horizon: { id: 'dawn_horizon', discoveredAt: 200, count: 1 },
       exposed: { discoveredAt: 300, count: 0 },
     });

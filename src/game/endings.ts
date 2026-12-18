@@ -9,7 +9,7 @@
  * `EndingSummary`, so the rules are testable without the 3D scene.
  */
 import { offRecord } from './practice';
-import { safeReadJson, safeWriteJson } from './saveManager';
+import { endingsForStorage, safeReadJson, safeWriteJson } from './saveManager';
 import { normalizeEndings } from './saveShapes';
 import type { GameEngine } from './gameState';
 import { evp } from './evpManager';
@@ -149,8 +149,11 @@ export function recordEndingToArchive(id: EndingId): EndingsArchive {
   if (offRecord()) return archive; // practice runs don't discover endings
   const existing = archive[id];
   archive[id] = { id, discoveredAt: existing?.discoveredAt ?? Date.now(), count: (existing?.count ?? 0) + 1 };
-  const res = safeWriteJson(ENDINGS_ARCHIVE_KEY, archive);
-  if (res.ok) {
+  const primary = safeReadJson<unknown>(ENDINGS_ARCHIVE_KEY, null);
+  const next = endingsForStorage(primary, archive, id);
+  const res = safeWriteJson(ENDINGS_ARCHIVE_KEY, next);
+  // Keep legacy data while any discovery still depends on a fallback.
+  if (res.ok && Object.keys(archive).every(key => next[key] === archive[key as EndingId])) {
     try {
       localStorage.removeItem(LEGACY_ENDINGS_ARCHIVE_KEY);
     } catch {

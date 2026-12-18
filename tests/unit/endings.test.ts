@@ -55,6 +55,19 @@ describe('endings archive', () => {
     expect(a.exposed?.count).toBe(2);
     expect(JSON.parse(localStorage.getItem(ENDINGS_ARCHIVE_KEY)!).exposed.count).toBe(2);
   });
+  test('unlocking another ending keeps damaged entries and their legacy fallback', () => {
+    const damaged = { exposed: { count: 0 }, secret_mask: { count: -1 } };
+    localStorage.setItem(ENDINGS_ARCHIVE_KEY, JSON.stringify(damaged));
+    localStorage.setItem(LEGACY_ENDINGS_ARCHIVE_KEY, JSON.stringify({ exposed: { first: 10, count: 2 } }));
+    recordEndingToArchive('collapse');
+    const stored = JSON.parse(localStorage.getItem(ENDINGS_ARCHIVE_KEY)!);
+    expect(stored.exposed).toEqual(damaged.exposed);
+    expect(stored.secret_mask).toEqual(damaged.secret_mask);
+    expect(loadEndingsArchive().exposed?.count).toBe(2);
+    expect(loadEndingsArchive().collapse?.count).toBe(1);
+    expect(loadEndingsArchive().secret_mask).toBeUndefined();
+  });
+
   test('migrates the legacy courtSq_endingsArchive key once', () => {
     localStorage.setItem(LEGACY_ENDINGS_ARCHIVE_KEY, JSON.stringify({ secret_mask: { id: 'secret_mask', discoveredAt: 1, count: 1 }, gone_ending: { count: 1 } }));
     expect(Object.keys(loadEndingsArchive())).toEqual(['secret_mask']);
