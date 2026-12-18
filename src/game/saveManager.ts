@@ -13,7 +13,7 @@
  * - Interrupted migrations (`status: 'migrating'`) recover cleanly on next boot.
  */
 
-import { RIDE_REPORT_ENDING_IDS, sanitizeRideReports } from './rideReportSchema';
+import { sanitizeRideReports } from './rideReportSchema';
 import { hasUnsafeObjectKey, isValidSavePayload, normalizeEndings } from './saveShapes';
 
 export const SAVE_SCHEMA_VERSION = 1;
@@ -167,7 +167,6 @@ export function ensureSaveCompatibility(
 
   readOnlyMode = false;
 
-  const knownEndingIds = new Set<string>(RIDE_REPORT_ENDING_IDS);
   const repairEndings = () => {
     const primary = safeReadJson<unknown>('gtrain-endings', null, storage);
     const legacy = safeReadJson<unknown>('courtSq_endingsArchive', null, storage);
@@ -176,20 +175,9 @@ export function ensureSaveCompatibility(
       primary && typeof primary === 'object' && !Array.isArray(primary)
         ? (primary as Record<string, unknown>)
         : null;
-    const hasNormalized = Object.keys(endings).length > 0;
-    const hasInvalidKnownPrimary =
-      stored !== null && Object.keys(stored).some((k) => knownEndingIds.has(k) && !(k in endings));
 
-    if (hasNormalized || hasInvalidKnownPrimary) {
-      const next: Record<string, unknown> = {};
-      if (stored) {
-        for (const [k, v] of Object.entries(stored)) {
-          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-          if (knownEndingIds.has(k)) continue;
-          next[k] = v;
-        }
-      }
-      Object.assign(next, endings);
+    if (Object.keys(endings).length > 0) {
+      const next = endingsForStorage(stored, endings);
       const merged = JSON.stringify(next);
       if (JSON.stringify(primary) !== merged) {
         storage.setItem('gtrain-endings', merged);
@@ -642,4 +630,27 @@ export function importSaveBundle(
   } catch (err) {
     return buildRollbackFailureResult(isQuotaError(err));
   }
+}
+
+// A legacy fallback is readable progress, but must not replace a damaged primary
+// record. Only earning that specific ending can replace it with a new discovery.
+export function endingsForStorage(
+  primary: unknown,
+  archive: ReturnType<typeof normalizeEndings>,
+  earned?: string
+) {
+  const next: Record<string, unknown> = {};
+  const valid = normalizeEndings(primary, null, 0);
+  if (primary && typeof primary === 'object' && !Array.isArray(primary)) {
+    for (const [key, value] of Object.entries(primary)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+      next[key] = value;
+    }
+  }
+  for (const [key, value] of Object.entries(archive)) {
+    if (key === earned || !Object.hasOwn(next, key) || Object.hasOwn(valid, key)) {
+      next[key] = value;
+    }
+  }
+  return next;
 }
